@@ -379,6 +379,14 @@ not a finding that an actor exploited a vulnerability. Confidence is unscored
 unless a stored relationship supplies it. Dates can reflect record creation
 or OSV lookup time when a direct observation is unavailable.
 
+Migration 0006 (also run at API startup) builds graph_names and graph_edges.
+Provision the PostgreSQL extensions `uuid-ossp` and `pg_trgm` first if the
+application role cannot create them. Schedule the initial backfill while
+ingestion is paused because it locks source tables against writes. Subsequent
+changes update the index in the same transaction via triggers. The search
+selects up to 30 starting nodes, prioritising exact matches. A truncated
+response means more starting nodes or links were available.
+
 For integration tests against an initialised test database, run
 `docker compose run --rm --no-deps -e LOOKOUT_DB_TESTS=1 backend python -m unittest discover -s tests -v`.
 Database tests use transactions that roll back.
