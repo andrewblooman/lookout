@@ -89,6 +89,7 @@ Live feeds (enabled by default, fire once on startup then hourly) will grow CVE 
 | CISA Known Exploited Vulnerabilities | `cisa_kev` | No |
 | MITRE ATT&CK Enterprise | `mitre_attack` | No |
 | Malpedia actors and malware families | `malpedia` | No |
+| CrowdStrike adversaries | `crowdstrike` | No |
 | NVD CVE (recent) | `nvd_cve` | No |
 | Wiz Cloud Threat Landscape (STIX) | `wiz_stix` | No |
 | Abuse.ch URLhaus IOCs | `urlhaus_iocs` | No |
@@ -403,6 +404,13 @@ by name, or by an alias that points to one record. The actor list hides records
 with no description or links. Use **Show actors with little detail**, or
 `include_sparse=true` on `GET /api/v1/actors`, to include them. Wiz publishes only
 names for actors, so their profiles use linked campaigns and Malpedia.
+
+The CrowdStrike feed reads the public adversary page and its detail panels. It adds
+CrowdStrike's names, targets and a link to records matched by name or by the other
+vendors' names CrowdStrike lists. Published origins replace the country guessed from
+ATT&CK text. **Top actors** shows actors named in news from the last 30 days, then
+CrowdStrike's list (`GET /api/v1/actors/top`). News matches use names and unambiguous
+aliases and are leads only. **All actors A–Z** filters by first letter (`letter=A`).
 
 Campaigns come from the Wiz STIX feed and the Enterprise ATT&CK feed. Actors and
 malware match existing records by name or a unique alias, ignoring case and

@@ -6,12 +6,14 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from app.db.session import get_db
 from app.models import Actor, Campaign, EntityEvidence, IOC, Malware
-from app.schemas.actor import ActorOut, ActorList, ActorCreate
+from app.schemas.actor import ActorArticle, ActorOut, ActorList, TopActor, TopActors
+from app.services.news_actors import recent_mentions
 
 router = APIRouter(prefix="/actors", tags=["actors"])
 
 _links = func.coalesce(EntityEvidence.details["links"], func.jsonb_build_array())
 _linked_ids = select(func.jsonb_array_elements(_links, type_=JSONB)["id"].astext)
+_letter = func.upper(func.left(Actor.name, 1))
 # A name with only a reference is a bibliography entry, not an actor profile.
 substantive = or_(
     func.length(func.coalesce(Actor.description, "")) >= 40,
@@ -22,6 +24,25 @@ substantive = or_(
 )
 
 
+@router.get("/top", response_model=TopActors)
+async def top_actors(days: int = Query(30, ge=1, le=365), db: AsyncSession = Depends(get_db)):
+    """Actors named in recent news, then the rest of CrowdStrike's published adversaries."""
+    mentions = await recent_mentions(db, days)
+    name = EntityEvidence.details["crowdstrike"]["name"].astext
+    tracked = {actor: label for actor, label in await db.execute(
+        select(Actor, name).join(EntityEvidence, EntityEvidence.entity_id == Actor.id).where(name.is_not(None)))}
+    items = []
+    for actor in mentions.keys() | tracked.keys():
+        articles = mentions.get(actor, [])
+        items.append(TopActor.model_validate(actor).model_copy(update=dict(
+            mentions=len(articles),
+            article=ActorArticle.model_validate(articles[0], from_attributes=True) if articles else None,
+            crowdstrike_name=tracked.get(actor),
+        )))
+    items.sort(key=lambda a: (-a.mentions, -a.article.published_at.timestamp() if a.article else 0, a.name.casefold()))
+    return TopActors(days=days, items=items)
+
+
 @router.get("", response_model=ActorList)
 async def list_actors(
     skip: int = Query(0, ge=0),
@@ -29,6 +50,7 @@ async def list_actors(
     country: str | None = None,
     motivation: str | None = None,
     q: str | None = None,
+    letter: str | None = Query(None, pattern="^([A-Za-z]|#)$"),
     include_sparse: bool = False,
     db: AsyncSession = Depends(get_db),
 ):
@@ -47,13 +69,23 @@ async def list_actors(
             )
         )
 
+    initials = (query if include_sparse else query.where(substantive)).with_only_columns(
+        _letter, func.count(), maintain_column_froms=True).group_by(_letter)
+    letters = {}
+    for initial, count in await db.execute(initials):
+        key = initial if "A" <= initial <= "Z" else "#"
+        letters[key] = letters.get(key, 0) + count
+    if letter:
+        query = query.where(_letter.op("!~")("^[A-Z]") if letter == "#" else _letter == letter.upper())
+
     matching = await db.scalar(select(func.count()).select_from(query.subquery())) or 0
     shown = query.where(substantive)
     detailed = await db.scalar(select(func.count()).select_from(shown.subquery())) or 0
     if not include_sparse:
         query = shown
-    result = await db.execute(query.offset(skip).limit(limit).order_by(Actor.name, Actor.id))
-    return ActorList(total=matching if include_sparse else detailed, sparse=matching - detailed, items=result.scalars().all())
+    result = await db.execute(query.offset(skip).limit(limit).order_by(func.lower(Actor.name), Actor.id))
+    return ActorList(total=matching if include_sparse else detailed, sparse=matching - detailed,
+                     letters=letters, items=result.scalars().all())
 
 
 @router.get("/{actor_id}", response_model=ActorOut)

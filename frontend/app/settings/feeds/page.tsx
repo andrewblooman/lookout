@@ -10,7 +10,7 @@ const FEED_TYPES = [
   "cisa_kev", "rss",
   "urlhaus_iocs", "urlhaus_api", "threatfox",
   "mitre_attack", "nvd_cve", "first_epss", "osv",
-  "alienvault_otx", "abuseipdb", "shodan", "malpedia",
+  "alienvault_otx", "abuseipdb", "shodan", "malpedia", "crowdstrike",
   "ssl_blacklist", "disarm", "apt_campaigns",
   "wiz_stix", "taxii", "generic_api",
 ];
@@ -28,6 +28,7 @@ const FEED_TYPE_LABEL: Record<string, string> = {
   abuseipdb:      "AbuseIPDB",
   shodan:         "Shodan",
   malpedia:       "Malpedia",
+  crowdstrike:    "CrowdStrike",
   ssl_blacklist:  "SSL Blacklist",
   disarm:         "DISARM",
   apt_campaigns:  "APT Campaigns",

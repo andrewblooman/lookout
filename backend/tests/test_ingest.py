@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.scheduler import feed_due
 from app.db.session import engine
 from app.models import Actor, Campaign, EntityEvidence, IOC, Malware, Relationship
-from app.services.ingest import alienvault, context, malpedia, stix_generic, urlhaus_csv
+from app.services.ingest import alienvault, context, crowdstrike, malpedia, stix_generic, urlhaus_csv
 from app.services.lifecycle import merge_sightings, parse_timestamp, store_indicators
 from app.services.relevance import matched
 
@@ -110,7 +110,7 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_malpedia_waits_when_rate_limited(self):
         replies = [httpx.Response(429, headers={"Retry-After": "3"}), httpx.Response(200, json={"A": {}})]
-        with patch.object(malpedia.asyncio, "sleep", AsyncMock()) as sleep:
+        with patch("app.services.ingest.fetch.asyncio.sleep", AsyncMock()) as sleep:
             async with _Client(transport=httpx.MockTransport(lambda _: replies.pop(0))) as client:
                 self.assertEqual(await malpedia._get(client, "https://x.invalid"), {"A": {}})
             sleep.assert_awaited_once_with(3)
@@ -118,6 +118,34 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
                 async with _Client(transport=httpx.MockTransport(lambda _: reply)) as client:
                     with self.assertRaises((httpx.HTTPStatusError, ValueError)):
                         await malpedia._get(client, "https://x.invalid")
+
+    def test_crowdstrike_pages(self):
+        base = "https://x.invalid/adversaries/"
+        item = ('<li class="adversary-item" data-target-countries="[&#34;us&#34;]" data-target-industries="[&#34;'
+                'media-2&#34;]" data-modal-path="{}fancy-bear/a.modal/">\n <button>Fancy Bear</button></li>')
+        page = item.format(base) + item.format("https://elsewhere.invalid/")
+        rows = crowdstrike.parse_index(page, base)
+        self.assertEqual([(r["name"], r["url"], r["countries"], r["sectors"]) for r in rows],
+                         [("Fancy Bear", base + "fancy-bear/", ["United States"], ["Media"])])
+        panel = crowdstrike.parse_panel('<p id="actorDescription">A &amp; B</p><p id="adversaryIdentifiers">X, Y</p>')
+        self.assertEqual((panel["description"], panel["aliases"]), ("A & B", ["X", "Y"]))
+        for parse in (lambda: crowdstrike.parse_index("", base), lambda: crowdstrike.parse_panel("")):
+            with self.assertRaises(ValueError):
+                parse()
+        self.assertEqual(crowdstrike._origin("Russian Federation, Eastern Europe, Europe"), "Russia")
+        self.assertIsNone(crowdstrike._origin("China, North Korea, Asia"))
+
+    def test_news_names(self):
+        from app.services.news_actors import find_actors, name_index
+        kingdom, bear, group = (Actor(name=n, aliases=a) for n, a in (
+            ("KINGDOM", []), ("APT28", ["FANCY BEAR", "Shared Name"]), ("Lazarus Group", ["Lazarus", "Shared Name"])))
+        cobalt = Actor(name="Cobalt Group", aliases=["Cobalt"])
+        index = name_index([kingdom, bear, group, cobalt], ["Cobalt Strike"])
+        for text, expected in (("The United Kingdom said", set()), ("KINGDOM claimed it", {kingdom}),
+                               ("Fancy Bear and APT-28 attack", {bear}), ("Lazarus deploys", {group}),
+                               ("a lazarus pit", set()),
+                               ("drops Cobalt Strike", set()), ("Cobalt returns", {cobalt}), ("Shared Name strikes", set())):
+            self.assertEqual(find_actors(text, index), expected, text)
 
 
 @unittest.skipUnless(os.getenv("LOOKOUT_DB_TESTS"), "requires initialised PostgreSQL")
@@ -279,8 +307,42 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
                          [("uses", malpedia._BASE + "/details/win.x")])
 
         async def names(sparse):
-            page = await list_actors(skip=0, limit=20, country=None, motivation=None, q=tag,
+            page = await list_actors(skip=0, limit=20, country=None, motivation=None, q=tag, letter=None,
                                      include_sparse=sparse, db=self.db)
             return page.total, page.sparse, {a.name.split()[0] for a in page.items}
         self.assertEqual(await names(False), (2, 3, {"Group", "New"}))
         self.assertEqual(await names(True), (5, 3, {"Group", "New", "Bare", "Shared", "Rival"}))
+
+    async def test_top_actors(self):
+        from app.api.v1.actors import list_actors, top_actors
+        from app.models import NewsArticle
+        from app.services.ingest.attack_evidence import import_attack_evidence
+        tag = uuid.uuid4().hex
+        code = "G" + tag
+        group, rival = (Actor(name=f"{n} {tag}", aliases=a, source="mitre_attack", mitre_group_id=c) for n, a, c in (
+            ("Group", ["Other " + tag], code), ("Rival", [], None)))
+        self.db.add_all([group, rival])
+        await self.db.flush()
+
+        def adversary(name, aliases):
+            return dict(name=f"{name} {tag}", url=f"https://x.invalid/{name}/", aliases=[f"{a} {tag}" for a in aliases],
+                        countries=["France"], sectors=["Media"], description="", origin="China, Asia",
+                        objective="Intelligence Gathering", motivation="State-Sponsored")
+        rows = [adversary("Bear", ["Group", "Other", "Extra"]), adversary("Panda", ["Rival", "Bear"])]
+        rows[1]["aliases"] = [f"Bear {tag}"]
+        for inserted in (1, 0):
+            self.assertEqual((await crowdstrike.import_crowdstrike(self.db, [dict(r) for r in rows]))["inserted"], inserted)
+        self.assertEqual((group.origin_country, group.motivation), ("China", "espionage"))
+        self.db.add(NewsArticle(title=f"Rival {tag} strikes", url=f"https://x.invalid/{tag}", published_at=ago(days=1),
+                                extracted_actors=[], extracted_cves=[], extracted_malware=[], tags=[]))
+        await import_attack_evidence(self.db, {"objects": [dict(
+            id="intrusion-set--1", type="intrusion-set", name=group.name,
+            external_references=[{"source_name": "mitre-attack", "external_id": code}])]})
+        await self.db.flush()
+        self.assertIn("Extra " + tag, group.aliases)
+        top = [a for a in (await top_actors(days=30, db=self.db)).items if tag in a.name]
+        self.assertEqual([(a.name.split()[0], a.mentions, (a.crowdstrike_name or "-").split()[0]) for a in top],
+                         [("Rival", 1, "-"), ("Group", 0, "Bear"), ("Panda", 0, "Panda")])
+        page = await list_actors(skip=0, limit=20, country=None, motivation=None, q=tag, letter="p",
+                                 include_sparse=True, db=self.db)
+        self.assertEqual(([a.name for a in page.items], page.letters), (["Panda " + tag], {"G": 1, "P": 1, "R": 1}))

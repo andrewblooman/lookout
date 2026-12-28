@@ -83,7 +83,9 @@ async def evidence(kind: str, uid: uuid.UUID, db: AsyncSession = Depends(get_db)
                 )
             )
     links = {row["id"]: row for row in details.get("links", [])}
-    sectors, regions, organisations = set(details.get("sectors", [])), set(), set()
+    crowdstrike = details.get("crowdstrike", {})
+    sectors = {*details.get("sectors", []), *crowdstrike.get("sectors", [])}
+    regions, organisations = set(crowdstrike.get("countries", [])), set()
 
     def connect(obj, category):
         if obj and obj.id != uid:

@@ -89,7 +89,7 @@ async def run_mitre_attack_ingest(url: str) -> dict:
                 existing.name = name
                 existing.aliases = aliases
                 existing.description = description
-                existing.origin_country = origin_country or existing.origin_country
+                existing.origin_country = existing.origin_country or origin_country
                 existing.source = "mitre_attack"
                 if mitre_id:
                     existing.mitre_group_id = mitre_id

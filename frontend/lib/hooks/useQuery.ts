@@ -1,7 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery as useTanQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type {
-  Actor, Campaign, IOC, CVE, NewsArticle, Feed,
+  Actor, TopActor, Campaign, IOC, CVE, NewsArticle, Feed,
   DashboardSummary, HeatmapPoint, Paginated, IOCSummary,
   GraphData, Report, ReportCreate,
   TrendingAttack, Malware,
@@ -25,12 +25,19 @@ export const useHeatmap = (layer: string, days: string) =>
 
 // Actors
 export const useActors = (params?: Record<string, string | number>) =>
-  useTanQuery<Paginated<Actor>>({
+  useTanQuery<Paginated<Actor> & { letters: Record<string, number> }>({
     queryKey: ["actors", params],
+    placeholderData: keepPreviousData,
     queryFn: () => {
       const qs = params ? "?" + new URLSearchParams(params as Record<string, string>).toString() : "";
       return api.get(`/api/v1/actors${qs}`);
     },
+  });
+
+export const useTopActors = () =>
+  useTanQuery<{ days: number; items: TopActor[] }>({
+    queryKey: ["actors", "top"],
+    queryFn: () => api.get("/api/v1/actors/top"),
   });
 
 // Campaigns
