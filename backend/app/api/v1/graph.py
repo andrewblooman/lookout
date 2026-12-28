@@ -1,97 +1,93 @@
 """Evidence-linked neighbourhoods derived from stored intelligence."""
 
 import uuid
-from collections import defaultdict
 from datetime import datetime, timezone, timedelta
-from itertools import zip_longest
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select, or_
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.models import (
-    EntityEvidence,
     Actor,
     Campaign,
     IOC,
-    Relationship,
     CVE,
     Malware,
     NewsArticle,
     Report,
 )
-from app.models.cve import CVEContext
+
 from app.schemas.graph import GraphData, GraphEdge, GraphNode
 from app.services.lifecycle import status
 
 router = APIRouter(prefix="/graph", tags=["graph"])
 
 
-def valid_ids(values):
-    for value in values or []:
-        try:
-            yield uuid.UUID(value)
-        except ValueError:
-            continue
+EDGE_LIMIT = 100
+ROOT_LIMIT = 30
 
 
-@router.get("", response_model=GraphData)
-async def get_graph(
-    q: str = Query("", max_length=150),
-    focus: uuid.UUID | None = None,
-    days: int = Query(0, ge=0, le=3650),
-    db: AsyncSession = Depends(get_db),
-):
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days) if days else None
-    nodes, edges = {}, {}
-    names = defaultdict(set)
-    needle = q.strip().casefold()
-    matches = set()
+# The lookup key is the UUID itself for direct links, or a type-specific
+# name UUID for mentions. Reject ambiguous aliases even on reverse traversal.
+def edge_query(scoped, dated):
+    restrict = """(e.src = ANY(CAST(:roots AS uuid[])) OR e.dst = ANY(ARRAY
+        (SELECT lookup FROM graph_names WHERE id = ANY(CAST(:roots AS uuid[])))))"""
+    recent = "AND e.stamp >= :cutoff" if dated else ""
+    newer = "AND other.stamp >= :cutoff" if dated else ""
+    # Choose a winner before LIMIT. A stored link may be older than a
+    # derived link, or refer directly to an entity mentioned by alias.
+    candidates = f"""
+        SELECT e.src, dest.id AS target, e.relation, e.evidence, e.stamp, e.confidence
+        FROM graph_edges e
+        CROSS JOIN LATERAL (
+            SELECT DISTINCT id FROM graph_names WHERE lookup=e.dst LIMIT 1
+        ) dest
+        WHERE {restrict if scoped else "e.relation = categories.relation"} {recent}
+          AND EXISTS (SELECT FROM graph_names WHERE id=e.src)
+          AND NOT EXISTS (SELECT FROM graph_names WHERE lookup=e.dst AND id<>dest.id)
+          AND e.seq = (
+              SELECT other.seq FROM graph_edges other
+              WHERE other.src=e.src AND other.relation=e.relation {newer}
+              AND other.dst IN (SELECT lookup FROM graph_names WHERE id=dest.id)
+              AND NOT EXISTS (SELECT FROM graph_names
+                              WHERE lookup=other.dst AND id<>dest.id)
+              ORDER BY (other.origin='relationships') DESC,
+                       (other.origin='entity_evidence') DESC,
+                       other.stamp DESC NULLS LAST, other.seq DESC LIMIT 1
+          )
+        ORDER BY e.stamp DESC NULLS LAST, e.seq DESC LIMIT :probe
+    """
+    if scoped:
+        return text(candidates)
+    # Jump between indexed relation values rather than scanning all edges
+    # to discover categories. Each lateral scan can stop after one page.
+    return text(f"""
+        WITH RECURSIVE categories(relation, n) AS (
+            (SELECT relation, 1 FROM graph_edges ORDER BY relation LIMIT 1)
+            UNION ALL
+            SELECT next.relation, n+1 FROM categories c
+            CROSS JOIN LATERAL (
+                SELECT relation FROM graph_edges WHERE relation > c.relation
+                ORDER BY relation LIMIT 1
+            ) next WHERE n < :probe
+        )
+        SELECT page.* FROM categories CROSS JOIN LATERAL ({candidates}) page
+        ORDER BY row_number() OVER (
+            PARTITION BY page.relation ORDER BY page.stamp DESC NULLS LAST,page.src,page.target
+        ), page.stamp DESC NULLS LAST, page.src, page.target
+        LIMIT :probe
+    """)
+
+
+async def load_nodes(db, ids):
+    nodes = {}
 
     def add(uid, kind, label, **meta):
-        key = str(uid)
-        nodes[key] = GraphNode(id=key, type=kind, label=label, meta=meta)
-        if needle and needle in label.casefold():
-            matches.add(key)
-
-    def link(a, b, relation, evidence, stamp, confidence=None):
-        if not a or not b or (cutoff and (not stamp or stamp < cutoff)):
-            return
-        edge = GraphEdge(
-            source=str(a),
-            target=str(b),
-            type=relation,
-            evidence=evidence,
-            observed_at=stamp,
-            confidence=confidence,
-        )
-        # Stored relationships load first and keep their evidence and confidence.
-        edges.setdefault((edge.source, edge.target, relation), edge)
-
-    def facet(label, kind):
-        uid = uuid.uuid5(uuid.NAMESPACE_URL, f"lookout/{kind}/{label.casefold()}")
-        add(uid, kind, label)
-        return uid
-
-    explicit = (
-        await db.scalars(select(Relationship).order_by(Relationship.created_at.desc()))
-    ).all()
-    refs = {i for r in explicit for i in (r.source_id, r.target_id)}
-    if focus:
-        refs.add(focus)
-    for r in explicit:
-        link(
-            r.source_id,
-            r.target_id,
-            r.relationship_type,
-            f"Relationship {r.id}",
-            r.created_at,
-            r.confidence,
-        )
+        nodes[uid] = GraphNode(id=str(uid), type=kind, label=label, meta=meta)
 
     for model, kind in ((Actor, "actor"), (Malware, "malware")):
-        for entity in await db.scalars(select(model)):
+        for entity in await db.scalars(select(model).where(model.id.in_(ids))):
             add(
                 entity.id,
                 kind,
@@ -102,44 +98,7 @@ async def get_graph(
                 first_seen=entity.first_seen,
                 last_seen=entity.last_seen,
             )
-            for name in [entity.name, *(entity.aliases or [])]:
-                names[kind, name.casefold()].add(entity.id)
-                if needle and needle in name.casefold():
-                    matches.add(str(entity.id))
-            if kind == "malware":
-                for target, relation in [
-                    (entity.actor_id, "attributed_to"),
-                    (entity.campaign_id, "used_in"),
-                ]:
-                    link(
-                        entity.id,
-                        target,
-                        relation,
-                        entity.source or "Malware record",
-                        entity.last_seen or entity.first_seen or entity.created_at,
-                    )
-
-    for uid, kind, code, related, reference in await db.execute(
-        select(
-            EntityEvidence.entity_id,
-            EntityEvidence.kind,
-            EntityEvidence.external_id,
-            EntityEvidence.details["links"],
-            EntityEvidence.details["references"][0]["url"].astext,
-        ).where(EntityEvidence.kind.in_(["actor", "campaign"]))
-    ):
-        for entity in related or []:
-            link(
-                uid,
-                entity["id"],
-                "attributed_to" if entity["kind"] == "actor" else "uses",
-                f"https://attack.mitre.org/groups/{code}/"
-                if kind == "actor"
-                else reference or "Campaign record",
-                datetime.fromisoformat(entity["date"]) if entity.get("date") else None,
-            )
-
-    for c in await db.scalars(select(Campaign)):
+    for c in await db.scalars(select(Campaign).where(Campaign.id.in_(ids))):
         add(
             c.id,
             "campaign",
@@ -149,22 +108,7 @@ async def get_graph(
             start=c.start_date,
             end=c.end_date,
         )
-        stamp = c.end_date or c.start_date or c.created_at
-        link(c.id, c.actor_id, "attributed_to", c.source or "Campaign record", stamp)
-        for kind, values in [
-            ("sector", c.target_sectors),
-            ("region", c.target_regions),
-        ]:
-            for value in values or []:
-                link(
-                    c.id,
-                    facet(value, kind),
-                    "targets",
-                    c.source or "Campaign record",
-                    stamp,
-                )
-
-    for report in await db.scalars(select(Report)):
+    for report in await db.scalars(select(Report).where(Report.id.in_(ids))):
         add(
             report.id,
             "report",
@@ -172,36 +116,7 @@ async def get_graph(
             status=report.status,
             tlp=report.tlp_level,
         )
-        for values in [
-            report.actor_ids,
-            report.campaign_ids,
-            report.ioc_ids,
-            report.cve_ids,
-        ]:
-            for uid in valid_ids(values):
-                refs.add(uid)
-                link(
-                    report.id,
-                    uid,
-                    "references",
-                    report.title,
-                    report.published_at or report.created_at,
-                )
-
-    ioc_filter = [
-        IOC.actor_id.is_not(None),
-        IOC.campaign_id.is_not(None),
-        IOC.id.in_(refs),
-    ]
-    if needle:
-        results = (
-            select(IOC.id)
-            .where(IOC.value.icontains(needle, autoescape=True))
-            .order_by((IOC.value == q.strip()).desc(), IOC.id)
-            .limit(30)
-        )
-        ioc_filter.append(IOC.id.in_(results))
-    for item, state in await db.execute(select(IOC, status).where(or_(*ioc_filter))):
+    for item, state in await db.execute(select(IOC, status).where(IOC.id.in_(ids))):
         add(
             item.id,
             "ioc",
@@ -213,45 +128,7 @@ async def get_graph(
             first_seen=item.first_seen,
             last_seen=item.last_seen,
         )
-        for target, relation in [
-            (item.actor_id, "attributed_to"),
-            (item.campaign_id, "used_in"),
-        ]:
-            link(
-                item.id,
-                target,
-                relation,
-                item.source or "Indicator record",
-                item.last_seen or item.first_seen or item.created_at,
-            )
-
-    recent = select(NewsArticle)
-    if cutoff:
-        # Older articles cannot contribute an edge, so do not load them.
-        recent = recent.where(
-            func.coalesce(NewsArticle.published_at, NewsArticle.created_at) >= cutoff
-        )
-    articles = (await db.scalars(recent)).all()
-    identifiers = {vid for a in articles for vid in a.extracted_cves or []}
-    criteria = [
-        CVE.cve_id.in_(identifiers),
-        CVE.id.in_(refs),
-        CVEContext.terms.is_not(None),
-    ]
-    if needle:
-        criteria.append(
-            CVE.id.in_(
-                select(CVE.id)
-                .where(CVE.cve_id.icontains(needle, autoescape=True))
-                .order_by(CVE.cve_id)
-                .limit(30)
-            )
-        )
-    vulnerabilities = {}
-    for cve, ctx in await db.execute(
-        select(CVE, CVEContext).outerjoin(CVEContext).where(or_(*criteria))
-    ):
-        vulnerabilities[cve.cve_id] = cve.id
+    for cve in await db.scalars(select(CVE).where(CVE.id.in_(ids))):
         add(
             cve.id,
             "cve",
@@ -260,17 +137,7 @@ async def get_graph(
             kev=cve.kev_status,
             source=cve.source,
         )
-        if ctx:
-            for pkg in ctx.packages or []:
-                link(
-                    cve.id,
-                    facet(pkg, "package"),
-                    "affects_package",
-                    "OSV · check versions",
-                    ctx.osv_checked,
-                )
-
-    for article in articles:
+    for article in await db.scalars(select(NewsArticle).where(NewsArticle.id.in_(ids))):
         add(
             article.id,
             "article",
@@ -279,41 +146,78 @@ async def get_graph(
             url=article.url,
             published=article.published_at,
         )
-        stamp = article.published_at or article.created_at
-        for kind, values in [
-            ("actor", article.extracted_actors),
-            ("malware", article.extracted_malware),
-        ]:
-            for name in values or []:
-                ids = names[kind, name.casefold()]
-                if len(ids) == 1:
-                    link(article.id, next(iter(ids)), "mentions", article.url, stamp)
-        for vid in article.extracted_cves or []:
-            link(article.id, vulnerabilities.get(vid), "mentions", article.url, stamp)
+    if missing := ids - nodes.keys():
+        for uid, kind, label in await db.execute(
+            text("""
+            SELECT DISTINCT ON (id) id, kind, label FROM graph_names
+            WHERE id=ANY(CAST(:ids AS uuid[])) AND id=lookup
+            ORDER BY id,label LIMIT :size
+        """),
+            dict(ids=list(missing), size=len(missing)),
+        ):
+            add(uid, kind, label)
+    return nodes
 
-    candidates = [e for e in edges.values() if e.source in nodes and e.target in nodes]
-    candidates.sort(
-        key=lambda e: e.observed_at.timestamp() if e.observed_at else 0, reverse=True
+
+@router.get("", response_model=GraphData)
+async def get_graph(
+    q: str = Query("", max_length=150),
+    focus: uuid.UUID | None = None,
+    days: int = Query(0, ge=0, le=3650),
+    db: AsyncSession = Depends(get_db),
+):
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days) if days else None
+    needle = q.strip()
+    roots = [focus] if focus else []
+    truncated = False
+    if needle and not focus:
+        roots = list(
+            await db.scalars(
+                text("""
+            SELECT id FROM graph_names WHERE casefold(label) LIKE :pattern ESCAPE '!'
+            GROUP BY id ORDER BY bool_or(casefold(label)=:needle) DESC,id LIMIT :probe
+        """),
+                dict(
+                    pattern="%"
+                    + needle.casefold()
+                    .replace("!", "!!")
+                    .replace("%", "!%")
+                    .replace("_", "!_")
+                    + "%",
+                    needle=needle.casefold(),
+                    probe=ROOT_LIMIT + 1,
+                ),
+            )
+        )
+        truncated = len(roots) > ROOT_LIMIT
+        roots = roots[:ROOT_LIMIT]
+        if not roots:
+            return GraphData(nodes=[], edges=[])
+
+    rows = list(
+        await db.execute(
+            edge_query(bool(roots), bool(days)),
+            dict(roots=roots, cutoff=cutoff, probe=EDGE_LIMIT + 1),
+        )
     )
-    roots = {str(focus)} & nodes.keys() if focus else matches
-    if focus or needle:
-        candidates = [e for e in candidates if e.source in roots or e.target in roots]
-    else:
-        # Give each relationship category a place in the initial overview.
-        groups = defaultdict(list)
-        for edge in candidates:
-            groups[edge.type].append(edge)
-        candidates = [
-            e for tier in zip_longest(*groups.values()) for e in tier if e is not None
-        ]
-    shown = candidates[:100]
-    ids = {key for edge in shown for key in (edge.source, edge.target)}
+    shown = rows[:EDGE_LIMIT]
+    ids = {uid for row in shown for uid in (row.src, row.target)}
     if not days:
-        ids.update(sorted(roots)[:30])
+        ids.update(roots)
+    nodes = await load_nodes(db, ids) if ids else {}
     return GraphData(
-        nodes=[nodes[k] for k in sorted(ids)],
-        edges=shown,
-        truncated=len(shown) < len(candidates)
-        or len(roots) > 30
-        or (not focus and not needle and len(shown) < len(edges)),
+        nodes=[nodes[k] for k in sorted(nodes)],
+        edges=[
+            GraphEdge(
+                source=str(r.src),
+                target=str(r.target),
+                type=r.relation,
+                evidence=r.evidence,
+                observed_at=r.stamp,
+                confidence=r.confidence,
+            )
+            for r in shown
+            if r.src in nodes and r.target in nodes
+        ],
+        truncated=truncated or len(rows) > EDGE_LIMIT,
     )

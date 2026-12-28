@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.db.session import engine
 from app.db.base import Base
+from app.db.graph_index import install as install_graph_index
 from app.api.v1.router import router as v1_router
 
 logging.basicConfig(level=logging.INFO)
@@ -19,6 +20,7 @@ async def lifespan(app: FastAPI):
     # Create all tables on startup (Alembic handles migrations in prod)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(install_graph_index)
 
     # Add default feeds and start scheduler after tables exist
     from app.services.ingest.default_feeds import ensure_default_feeds
