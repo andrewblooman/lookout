@@ -1,3 +1,4 @@
+import re
 import uuid
 from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,20 +25,47 @@ substantive = or_(
 )
 
 
+_APT = re.compile(r"APT[ -]?(\d+)", re.I)
+
+
+async def numbered_apts(db):
+    """One actor per APT number, found by name or alias."""
+    names = func.concat_ws(" ", Actor.name, func.array_to_string(Actor.aliases, " "))
+    rows = await db.execute(
+        select(Actor, EntityEvidence.details["crowdstrike"]["terms"])
+        .outerjoin(EntityEvidence, EntityEvidence.entity_id == Actor.id)
+        .where(names.op("~*")(r"\mAPT[ -]?\d+")).order_by(Actor.id))
+    found = {}
+    for actor, terms in rows:
+        for name in [actor.name, *(actor.aliases or [])]:
+            if not (match := _APT.fullmatch(name)):
+                continue
+            # Several records can claim a number. Prefer ATT&CK's, then a direct name, then CrowdStrike's match.
+            rank = (actor.source == "mitre_attack", name == actor.name,
+                    any(_APT.fullmatch(t) and _APT.fullmatch(t)[1] == match[1] for t in terms or []))
+            number = int(match[1])
+            if number not in found or rank > found[number][0]:
+                found[number] = (rank, actor)
+    # An actor listed under several numbers keeps the lowest.
+    return {actor: number for number, (_, actor) in sorted(found.items(), reverse=True)}
+
+
 @router.get("/top", response_model=TopActors)
 async def top_actors(days: int = Query(30, ge=1, le=365), db: AsyncSession = Depends(get_db)):
-    """Actors named in recent news, then the rest of CrowdStrike's published adversaries."""
+    """Actors named in recent news, numbered APTs, and CrowdStrike's published adversaries."""
     mentions = await recent_mentions(db, days)
     name = EntityEvidence.details["crowdstrike"]["name"].astext
     tracked = {actor: label for actor, label in await db.execute(
         select(Actor, name).join(EntityEvidence, EntityEvidence.entity_id == Actor.id).where(name.is_not(None)))}
+    apts = await numbered_apts(db)
     items = []
-    for actor in mentions.keys() | tracked.keys():
+    for actor in mentions.keys() | tracked.keys() | apts.keys():
         articles = mentions.get(actor, [])
         items.append(TopActor.model_validate(actor).model_copy(update=dict(
             mentions=len(articles),
             article=ActorArticle.model_validate(articles[0], from_attributes=True) if articles else None,
             crowdstrike_name=tracked.get(actor),
+            apt_number=apts.get(actor),
         )))
     items.sort(key=lambda a: (-a.mentions, -a.article.published_at.timestamp() if a.article else 0, a.name.casefold()))
     return TopActors(days=days, items=items)

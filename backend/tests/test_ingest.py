@@ -346,3 +346,19 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         page = await list_actors(skip=0, limit=20, country=None, motivation=None, q=tag, letter="p",
                                  include_sparse=True, db=self.db)
         self.assertEqual(([a.name for a in page.items], page.letters), (["Panda " + tag], {"G": 1, "P": 1, "R": 1}))
+
+    async def test_numbered_apts(self):
+        from app.api.v1.actors import numbered_apts
+        base = int(uuid.uuid4().int % 10**8) * 10 + 10**9
+        named, attack, other, own, noise = actors = [Actor(name=n, aliases=a, source=s) for n, a, s in (
+            (f"APT{base}", [], "malpedia"), ("One", [f"APT-{base}"], "mitre_attack"),
+            ("Two", [f"APT{base}", f"APT{base + 1}"], "mitre_attack"), (f"APT {base + 1}", [], "mitre_attack"),
+            ("Three", [f"APT-C-{base}", f"APT{base}x"], "mitre_attack"))]
+        self.db.add_all(actors)
+        await self.db.flush()
+        self.db.add(EntityEvidence(entity_id=attack.id, kind="actor",
+                                   details={"crowdstrike": {"terms": [f"APT{base}"]}}))
+        await self.db.flush()
+        found = await numbered_apts(self.db)
+        self.assertEqual({a.name: found.get(a) for a in actors},
+                         {named.name: None, "One": base, "Two": None, own.name: base + 1, "Three": None})

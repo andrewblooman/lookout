@@ -36,6 +36,7 @@ class TopActor(ActorOut):
     mentions: int = 0
     article: ActorArticle | None = None
     crowdstrike_name: str | None = None
+    apt_number: int | None = None
 
 
 class TopActors(BaseModel):

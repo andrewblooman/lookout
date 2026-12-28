@@ -56,12 +56,29 @@ function NewsCard({ actor }: { actor: TopActor }) {
   );
 }
 
+function Tile({ actor }: { actor: TopActor }) {
+  const label = actor.apt_number === null ? actor.name : `APT${actor.apt_number}`;
+  return (
+    <Link href={`/apts/${actor.id}`} className="cyber-card block px-3 py-2.5 hover:border-cyan-500/30">
+      <p className="truncate text-sm font-medium text-slate-100">
+        {label}
+        {plain(label) !== plain(actor.name) && <span className="font-normal text-slate-400"> · {actor.name}</span>}
+      </p>
+      <OtherName actor={actor} />
+      <Facts actor={actor} />
+    </Link>
+  );
+}
+
 function TopActors() {
   const { data, isLoading, isError } = useTopActors();
   if (isLoading) return <p className="text-sm text-slate-400">Loading top actors…</p>;
   if (isError || !data) return <p role="alert" className="text-sm">Could not load top actors.</p>;
   const news = data.items.filter((a) => a.mentions > 0);
-  const tracked = data.items.filter((a) => a.mentions === 0);
+  const apts = data.items
+    .filter((a) => a.apt_number !== null)
+    .sort((a, b) => a.apt_number! - b.apt_number!);
+  const tracked = data.items.filter((a) => a.mentions === 0 && a.apt_number === null);
   return (
     <div className="space-y-8">
       <section aria-labelledby="in-news">
@@ -79,20 +96,25 @@ function TopActors() {
           <p className="text-sm text-slate-400">No known actors were named in this period.</p>
         )}
       </section>
+      {apts.length > 0 && (
+        <section aria-labelledby="numbered">
+          <h2 id="numbered" className="font-semibold">Numbered APTs</h2>
+          <p className="mb-3 mt-1 text-xs text-slate-400">
+            One actor per APT number, including groups better known by another name.
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {apts.map((a) => <Tile key={a.id} actor={a} />)}
+          </div>
+        </section>
+      )}
       <section aria-labelledby="tracked">
-        <h2 id="tracked" className="font-semibold">Tracked by CrowdStrike</h2>
+        <h2 id="tracked" className="font-semibold">Also tracked by CrowdStrike</h2>
         <p className="mb-3 mt-1 text-xs text-slate-400">
-          Adversaries on CrowdStrike&apos;s public list, shown under the name used in Lookout.
+          Other adversaries on CrowdStrike&apos;s public list, shown under the name used in Lookout.
         </p>
         {tracked.length ? (
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {tracked.map((a) => (
-              <Link key={a.id} href={`/apts/${a.id}`} className="cyber-card block px-3 py-2.5 hover:border-cyan-500/30">
-                <p className="truncate text-sm font-medium text-slate-100">{a.name}</p>
-                <OtherName actor={a} />
-                <Facts actor={a} />
-              </Link>
-            ))}
+            {tracked.map((a) => <Tile key={a.id} actor={a} />)}
           </div>
         ) : (
           <p className="text-sm text-slate-400">
