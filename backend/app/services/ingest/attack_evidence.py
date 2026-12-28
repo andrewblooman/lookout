@@ -6,6 +6,8 @@ import re
 from sqlalchemy import select
 
 from app.models import Actor, Malware, EntityEvidence
+from app.services.ingest.campaign_store import entity_link, store_campaigns
+from app.services.lifecycle import parse_timestamp
 
 
 def external(obj):
@@ -86,10 +88,24 @@ async def import_attack_evidence(db, bundle):
             ]
             local[oid] = family
     await db.flush()
+    campaigns = {oid: o for oid, o in objects.items()
+                 if o["type"] == "campaign" and external(o) and o.get("name")}
+    campaign_links, campaign_tools = defaultdict(dict), defaultdict(set)
     usage = defaultdict(dict)
     linked = defaultdict(dict)
     for rel in objects.values():
-        if rel.get("type") != "relationship" or rel.get("relationship_type") != "uses":
+        if rel.get("type") != "relationship":
+            continue
+        if rel["source_ref"] in campaigns and rel["target_ref"] in objects:
+            source, target = rel["source_ref"], objects[rel["target_ref"]]
+            if target["type"] == "attack-pattern" and external(target):
+                usage[source][target["id"]] = dict(code=external(target), name=target["name"])
+            elif target["type"] == "tool":
+                campaign_tools[source].add(target["name"])
+            elif target["id"] in local:
+                campaign_links[source][target["id"]] = local[target["id"]]
+            continue
+        if rel.get("relationship_type") != "uses":
             continue
         src, dst = rel["source_ref"], rel["target_ref"]
         if src not in local or dst not in objects:
@@ -125,4 +141,26 @@ async def import_attack_evidence(db, bundle):
             links=sorted(linked[oid].values(), key=lambda row: row["name"]),
         )
         db.add(evidence)
+    records = []
+    for oid, obj in campaigns.items():
+        started, ended = parse_timestamp(obj.get("first_seen")), parse_timestamp(obj.get("last_seen"))
+        linked_entities = campaign_links[oid].values()
+        attributed = {e.id for e in linked_entities if isinstance(e, Actor)}
+        records.append((external(obj), dict(
+            name=obj["name"],
+            description=obj.get("description"),
+            start_date=started,
+            end_date=ended,
+            actor_id=next(iter(attributed)) if len(attributed) == 1 else None,
+        ), dict(
+            created=obj.get("created"),
+            modified=obj.get("modified"),
+            terms=[a for a in obj.get("aliases", []) if a != obj["name"]],
+            references=references(obj),
+            techniques=sorted(usage[oid].values(), key=lambda row: row["code"]),
+            tools=sorted(campaign_tools[oid]),
+            links=sorted((entity_link(e, "actor" if isinstance(e, Actor) else "malware", ended or started)
+                          for e in linked_entities), key=lambda row: (row["kind"], row["name"])),
+        )))
+    await store_campaigns(db, "mitre_attack", records)
     return len(known)

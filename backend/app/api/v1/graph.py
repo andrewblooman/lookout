@@ -119,20 +119,24 @@ async def get_graph(
                         entity.last_seen or entity.first_seen or entity.created_at,
                     )
 
-    for uid, code, software in await db.execute(
+    for uid, kind, code, related, reference in await db.execute(
         select(
             EntityEvidence.entity_id,
+            EntityEvidence.kind,
             EntityEvidence.external_id,
             EntityEvidence.details["links"],
-        ).where(EntityEvidence.kind == "actor")
+            EntityEvidence.details["references"][0]["url"].astext,
+        ).where(EntityEvidence.kind.in_(["actor", "campaign"]))
     ):
-        for family in software or []:
+        for entity in related or []:
             link(
                 uid,
-                family["id"],
-                "uses",
-                f"https://attack.mitre.org/groups/{code}/",
-                datetime.fromisoformat(family["date"]) if family.get("date") else None,
+                entity["id"],
+                "attributed_to" if entity["kind"] == "actor" else "uses",
+                f"https://attack.mitre.org/groups/{code}/"
+                if kind == "actor"
+                else reference or "Campaign record",
+                datetime.fromisoformat(entity["date"]) if entity.get("date") else None,
             )
 
     for c in await db.scalars(select(Campaign)):

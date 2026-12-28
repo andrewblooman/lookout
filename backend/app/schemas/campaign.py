@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from pydantic import BaseModel
 
 
@@ -24,6 +24,10 @@ class CampaignCreate(CampaignBase):
 class CampaignOut(CampaignBase):
     report_title: str | None = None
     indicator_count: int | None = None
+    technique_count: int = 0
+    actors: list[str] = []
+    malware: list[str] = []
+    last_activity: datetime | None = None
     model_config = {"from_attributes": True}
     id: uuid.UUID
     created_at: datetime
@@ -31,4 +35,10 @@ class CampaignOut(CampaignBase):
 
 class CampaignList(BaseModel):
     total: int
+    sparse: int = 0  # Matching entries with no detail beyond a title and link
     items: list[CampaignOut]
+
+
+class CampaignMonth(BaseModel):
+    month: date
+    count: int
