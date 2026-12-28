@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.scheduler import feed_due
 from app.db.session import engine
-from app.models import Actor, Campaign, IOC, Malware, Relationship
+from app.models import Actor, Campaign, EntityEvidence, IOC, Malware, Relationship
 from app.services.ingest import alienvault, context, stix_generic, urlhaus_csv
 from app.services.lifecycle import merge_sightings, parse_timestamp, store_indicators
 from app.services.relevance import matched
@@ -157,15 +157,63 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("targets", {e.type for e in overview.edges})
         self.assertLessEqual(len(overview.edges), 100)
 
-    async def test_seed_campaign_indicators(self):
+    async def test_linked_campaign_indicators(self):
         from app.api.v1.evidence import evidence
         name = str(uuid.uuid4())
-        campaign = Campaign(name=str(uuid.uuid4()))
-        self.db.add(campaign)
+        campaign = Campaign(id=uuid.uuid4(), name=str(uuid.uuid4()))
+        family = Malware(id=uuid.uuid4(), name=name, source="mitre_attack")
+        self.db.add_all([campaign, family])
         await self.db.flush()
-        canonical = Malware(name=name, source="mitre_attack")
         ioc = IOC(type="domain", value=f"{name}.invalid", campaign_id=campaign.id, tags=[])
-        self.db.add_all([canonical, Malware(name=name, source="seed", campaign_id=campaign.id), ioc])
+        self.db.add_all([ioc, EntityEvidence(entity_id=campaign.id, kind="campaign", details={
+            "links": [{"id": str(family.id), "name": name, "kind": "malware"}]})])
         await self.db.flush()
-        result = await evidence("malware", canonical.id, self.db)
+        result = await evidence("malware", family.id, self.db)
         self.assertEqual([(i["id"], i["reason"]) for i in result["local_iocs"]], [(ioc.id, "Shared campaign")])
+
+    async def test_stix_campaigns(self):
+        from app.api.v1.campaigns import campaign_trend, list_campaigns, matching_campaigns
+        from app.api.v1.graph import get_graph
+        from app.services.ingest.stix_generic import import_campaigns
+        tag = uuid.uuid4().hex
+        known = Actor(name=f"Team {tag}", aliases=[], source="mitre_attack")
+        self.db.add(known)
+        await self.db.flush()
+        objects = [
+            dict(id="campaign--" + tag, type="campaign", name="First " + tag, created="2026-10-21T00:00:00.000Z",
+                 description="A described campaign used to exercise the importer.", objective="Data exfiltration",
+                 external_references=[{"source_name": "x", "url": "https://example.com/report"}]),
+            dict(id="campaign--2" + tag, type="campaign", name="Second " + tag, created="2026-10-20T00:00:00.000Z"),
+            dict(id="threat-actor--1", type="threat-actor", name=f"team{tag}"),
+            dict(id="threat-actor--2", type="threat-actor", name="Unknown"),
+            dict(id="malware--1", type="malware", name="Family " + tag),
+            dict(id="tool--1", type="tool", name="netcat"),
+            dict(id="attack-pattern--1", type="attack-pattern", name="Phishing"),
+        ]
+        for n, (src, dst) in enumerate([("campaign--" + tag, t) for t in (
+                "threat-actor--1", "malware--1", "tool--1", "attack-pattern--1")] + [("campaign--2" + tag, "threat-actor--2")]):
+            objects.append(dict(id=f"relationship--{n}", type="relationship", source_ref=src, target_ref=dst,
+                                relationship_type="uses"))
+        for name in ("First ", "Renamed "):
+            objects[0]["name"] = name + tag
+            self.assertEqual(await import_campaigns(self.db, objects, "test"), 2)
+        query = dict(skip=0, limit=20, years=0, db=self.db)
+        page = await list_campaigns(query=matching_campaigns(q=tag), include_sparse=False, **query)
+        self.assertEqual((page.total, page.sparse), (1, 1))
+        item = page.items[0]
+        self.assertEqual((item.name, item.actor_id, item.actors, item.malware, item.technique_count),
+                         ("Renamed " + tag, known.id, [known.name], ["Family " + tag], 1))
+        self.assertEqual((await list_campaigns(query=matching_campaigns(q=tag), include_sparse=True, **query)).total, 2)
+        self.assertEqual((await list_campaigns(query=matching_campaigns(q="Family " + tag, attributed=True), include_sparse=False, **query)).total, 1)
+        graph = await get_graph(q="", focus=item.id, days=0, db=self.db)
+        self.assertEqual({(e.type, e.evidence) for e in graph.edges},
+                         {("attributed_to", "https://example.com/report"), ("uses", "https://example.com/report")})
+        current, old = Campaign(name="Now " + tag, start_date=NOW), Campaign(name="Old " + tag, start_date=ago(days=800))
+        for campaign in (current, old):
+            campaign.description = "A described campaign used to check monthly counts."
+        self.db.add_all([current, old])
+        await self.db.flush()
+        trend = await campaign_trend(months=2, include_sparse=False, query=matching_campaigns(q="Now " + tag), db=self.db)
+        self.assertEqual([row.count for row in trend], [0, 1])
+        trend = await campaign_trend(months=2, include_sparse=False, query=matching_campaigns(q="Old " + tag), db=self.db)
+        self.assertEqual([row.count for row in trend], [0, 0])

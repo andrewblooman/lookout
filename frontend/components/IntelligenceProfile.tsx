@@ -29,7 +29,8 @@ type Evidence = {
   summary?: string;
   created?: string;
   modified?: string;
-  techniques?: { code: string; name: string }[];
+  techniques?: { code: string | null; name: string }[];
+  tools?: string[];
   platforms?: string[];
   references?: Citation[];
   news: (Citation & { publisher: string; date: string })[];
@@ -130,7 +131,10 @@ export function IntelligenceProfile({
   const back = (
     <Link
       href={"/" + routes[kind]}
-      className="inline-flex gap-2 items-center text-sm text-slate-400 hover:text-cyan-400"
+      className={
+        "inline-flex gap-2 items-center text-sm text-slate-400 hover:text-cyan-400" +
+        (kind === "campaign" ? " lg:hidden" : "")
+      }
     >
       <ArrowLeft size={15} />
       {titles[kind]}
@@ -153,8 +157,9 @@ export function IntelligenceProfile({
   const news = data?.news ?? [];
   const local = data?.local_iocs ?? [];
   const code =
-    data?.external_id ||
-    ("mitre_group_id" in item ? item.mitre_group_id : null);
+    [data?.external_id, "mitre_group_id" in item ? item.mitre_group_id : null].find(
+      (value) => value && /^[CGS]\d{4}$/.test(value),
+    );
   const metrics = [
     ["Coverage", techniques.length, "Techniques"],
     ["Local", data?.local_total ?? 0, "Local indicators"],
@@ -170,7 +175,7 @@ export function IntelligenceProfile({
   const title = data?.title || item.name;
   const description = item.description || data?.summary;
   const fields = [
-    ["Source", archive ? "CyberMonitor" : mitre ? "MITRE ATT&CK" : item.source],
+    ["Source", archive ? "CyberMonitor" : mitre ? "MITRE ATT&CK" : item.source === "wiz" ? "Wiz Cloud Threat Landscape" : item.source],
     ...("motivation" in item
       ? [
           ["Motivation", item.motivation],
@@ -180,9 +185,9 @@ export function IntelligenceProfile({
     ...("category" in item ? [["Category", item.category]] : []),
     ...("status" in item
       ? [
-          ["Activity", item.status],
+          ["Activity", item.status === "unknown" ? null : item.status],
           ["Campaign type", item.campaign_type],
-          [archive ? "Published" : "Start", date(item.start_date)],
+          [archive ? "Published" : item.source === "wiz" ? "Reported" : "Start", date(item.start_date)],
           ["End", date(item.end_date)],
         ]
       : []),
@@ -199,7 +204,7 @@ export function IntelligenceProfile({
         : []),
   ];
   const rows = {
-    Coverage: techniques.map((t) => t.code + " " + t.name),
+    Coverage: techniques.map((t) => [t.code, t.name].filter(Boolean).join(" ")),
     Local: local.map(
       (i) => i.value + " " + i.type + " " + i.reason + " " + i.status,
     ),
@@ -208,7 +213,7 @@ export function IntelligenceProfile({
     Sources: refs.map((r) => r.title),
   };
   return (
-    <div className="mx-auto max-w-[1550px] p-4 lg:p-7 space-y-5">
+    <div className="@container mx-auto max-w-[1550px] p-4 lg:p-7 space-y-5">
       {back}
       {review && <IndicatorReview id={review} close={() => setReview("")} />}
       <header className="flex items-start gap-4 flex-wrap">
@@ -226,7 +231,7 @@ export function IntelligenceProfile({
             )}
             {code && (
               <a
-                href={`https://attack.mitre.org/${kind === "actor" ? "groups" : "software"}/${code}/`}
+                href={`https://attack.mitre.org/${{ actor: "groups", campaign: "campaigns", malware: "software" }[kind]}/${code}/`}
                 className="text-cyan-400"
                 target="_blank"
                 rel="noreferrer"
@@ -256,7 +261,7 @@ export function IntelligenceProfile({
           </button>
         </p>
       )}
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.9fr)_minmax(310px,1fr)] items-start">
+      <div className="grid gap-5 @4xl:grid-cols-[minmax(0,1.9fr)_minmax(310px,1fr)] items-start">
         <div className="space-y-5 min-w-0">
           {(description ||
             ("aliases" in item && item.aliases.length > 0) ||
@@ -315,7 +320,9 @@ export function IntelligenceProfile({
                     {
                       Coverage: archive
                         ? "Technique labels from the archived STIX report. Historical mappings may have changed."
-                        : "Techniques reported by MITRE ATT&CK. Detection coverage has not been assessed.",
+                                                : item.source === "wiz"
+                          ? "Techniques as named by Wiz. These are not ATT&CK mappings."
+                          : "Techniques reported by MITRE ATT&CK. Detection coverage has not been assessed.",
                       Local:
                         "Local records by evidence type. A matching tag is a lead only." +
                         (local.length < (data?.local_total ?? 0)
@@ -345,7 +352,10 @@ export function IntelligenceProfile({
                   {current === "Coverage" &&
                     techniques.map(
                       (t, i) =>
-                        match(rows.Coverage[i]) && (
+                        match(rows.Coverage[i]) &&
+                        (!t.code ? (
+                          <p key={t.name} className="py-3">{t.name}</p>
+                        ) : (
                           <a
                             key={t.code}
                             className="flex gap-3 py-3 hover:text-cyan-400"
@@ -366,7 +376,7 @@ export function IntelligenceProfile({
                               size={14}
                             />
                           </a>
-                        ),
+                        )),
                     )}
                   {current === "Sources" &&
                     refs.map(
@@ -508,6 +518,7 @@ export function IntelligenceProfile({
             )}
             {data &&
               Object.entries({
+                Tools: data.tools,
                 Platforms: data.platforms,
                 "Reported targets": data.targets,
                 "Sector mentions": data.sector_mentions,

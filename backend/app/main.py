@@ -20,11 +20,11 @@ async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
-    # Seed and start scheduler after tables exist
-    from app.services.ingest.seed import seed_if_empty
+    # Add default feeds and start scheduler after tables exist
+    from app.services.ingest.default_feeds import ensure_default_feeds
     from app.core.scheduler import start_scheduler, run_all_feeds
 
-    await seed_if_empty()
+    await ensure_default_feeds()
     start_scheduler()
     asyncio.create_task(run_all_feeds())
     logger.info("Lookout backend started")

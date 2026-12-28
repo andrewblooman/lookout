@@ -88,23 +88,28 @@ async def evidence(kind: str, uid: uuid.UUID, db: AsyncSession = Depends(get_db)
         if obj and obj.id != uid:
             links[str(obj.id)] = dict(id=str(obj.id), name=obj.name, kind=category)
 
+    # Campaigns that publish a link to this record.
+    linked = Campaign.id.in_(
+        select(EntityEvidence.entity_id).where(
+            EntityEvidence.kind == "campaign",
+            EntityEvidence.details["links"].contains([{"id": str(uid)}]),
+        )
+    )
     campaigns = []
     if kind == "campaign":
         campaigns = [item]
     elif kind == "actor":
         campaigns = list(
-            await db.scalars(select(Campaign).where(Campaign.actor_id == uid))
+            await db.scalars(select(Campaign).where(or_(Campaign.actor_id == uid, linked)))
         )
         for family in await db.scalars(select(Malware).where(Malware.actor_id == uid)):
             connect(family, "malware")
-    elif item.campaign_id:
-        campaigns = [await db.get(Campaign, item.campaign_id)]
-    if kind == "malware" and item.source == "mitre_attack":
-        seed = await db.scalar(
-            select(Malware).where(Malware.name == item.name, Malware.source == "seed")
+    else:
+        campaigns = list(
+            await db.scalars(
+                select(Campaign).where(or_(Campaign.id == item.campaign_id, linked))
+            )
         )
-        if seed and seed.campaign_id:
-            campaigns.append(await db.get(Campaign, seed.campaign_id))
     if getattr(item, "actor_id", None):
         connect(await db.get(Actor, item.actor_id), "actor")
     for campaign in campaigns:
