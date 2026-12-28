@@ -41,6 +41,28 @@ export function Briefing() {
     </div>
     <div className="grid xl:grid-cols-[1.5fr_1fr] gap-4">
       <div className="h-[400px] sm:h-[420px] xl:h-auto xl:min-h-[460px] min-w-0"><MapCard /></div>
+      <section className="panel min-w-0 order-first xl:order-none">
+        <div className="row mb-3"><h2>Intelligence brief</h2><Link className="accent" href="/news?profile=1">All matches ↗</Link></div>
+        {news.isError ? "Could not load articles" : !news.data ? "Loading articles…" : !news.data.total ? "No matching articles" : null}
+        {news.data?.items.map(a => <a className="entry block" key={a.id} href={a.url} target="_blank" rel="noreferrer">
+          <div className="row muted"><span>{a.source_name}</span>{relativeTime(a.published_at)}</div>
+          <h3 className="text-sm font-medium my-1 line-clamp-2">{a.title}</h3>
+          <p className="accent text-xs truncate">{[...a.matches,...a.topics].join(" · ")}</p>
+        </a>)}
+      </section>
+      <section className="panel">
+        <div className="row"><h2>Vulnerability queue</h2><Link className="accent" href="/cves?profile=1">All matches ↗</Link></div>
+        <p className="muted text-xs mt-2 mb-4">Ranked by match, KEV and EPSS. Exposure requires verification.</p>
+        {cves.isError ? "Could not load CVEs" : !cves.data ? "Ranking CVEs…" : !cves.data.total ? "No matching CVEs" : null}
+        {cves.data?.items.map(c => <Link key={c.id} className="entry flex gap-3 items-center" href={"/cves/"+c.id}>
+          <span className="score" title={Object.entries(c.reasons).map(([k,v]) => k+" +"+v).join(" · ")}>{c.priority}</span>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center flex-wrap gap-2 font-mono text-sm">{c.cve_id}{c.kev_status && <span className="warning text-xs">KEV</span>}</div>
+            <p className="truncate text-xs muted mt-1">{c.matches.join(" · ")}</p>
+          </div>
+          <div className="text-right text-xs muted">EPSS<div className="mt-1 font-mono">{c.context?.epss == null ? "—" : (100*c.context.epss).toFixed(1)+"%"}</div></div>
+        </Link>)}
+      </section>
       <div className="grid gap-4 min-w-0 sm:grid-cols-2 xl:grid-cols-1">
       <section className="panel flex flex-col">
         <div className="row"><h2>Article activity</h2><span className="muted">30 days · UTC</span></div>
@@ -77,28 +99,6 @@ export function Briefing() {
         </div>
       </section>
       </div>
-      <section className="panel">
-        <div className="row"><h2>Vulnerability queue</h2><Link className="accent" href="/cves?profile=1">All matches ↗</Link></div>
-        <p className="muted text-xs mt-2 mb-4">Ranked by match, KEV and EPSS. Exposure requires verification.</p>
-        {cves.isError ? "Could not load CVEs" : !cves.data ? "Ranking CVEs…" : !cves.data.total ? "No matching CVEs" : null}
-        {cves.data?.items.map(c => <Link key={c.id} className="entry flex gap-3 items-center" href={"/cves/"+c.id}>
-          <span className="score" title={Object.entries(c.reasons).map(([k,v]) => k+" +"+v).join(" · ")}>{c.priority}</span>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center flex-wrap gap-2 font-mono text-sm">{c.cve_id}{c.kev_status && <span className="warning text-xs">KEV</span>}</div>
-            <p className="truncate text-xs muted mt-1">{c.matches.join(" · ")}</p>
-          </div>
-          <div className="text-right text-xs muted">EPSS<div className="mt-1 font-mono">{c.context?.epss == null ? "—" : (100*c.context.epss).toFixed(1)+"%"}</div></div>
-        </Link>)}
-      </section>
-      <section className="panel">
-        <div className="row mb-3"><h2>Intelligence brief</h2><Link className="accent" href="/news?profile=1">All matches ↗</Link></div>
-        {news.isError ? "Could not load articles" : !news.data ? "Loading articles…" : !news.data.total ? "No matching articles" : null}
-        {news.data?.items.map(a => <a className="entry block" key={a.id} href={a.url} target="_blank" rel="noreferrer">
-          <div className="row muted"><span>{a.source_name}</span>{relativeTime(a.published_at)}</div>
-          <h3 className="text-sm font-medium my-1 line-clamp-2">{a.title}</h3>
-          <p className="accent text-xs truncate">{[...a.matches,...a.topics].join(" · ")}</p>
-        </a>)}
-      </section>
     </div>
   </div>;
 }
