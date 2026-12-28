@@ -1,36 +1,23 @@
 "use client";
 
+import Link from "next/link";
 import { useCampaigns } from "@/lib/hooks/useQuery";
 import { Crosshair } from "lucide-react";
-import { cn, relativeTime } from "@/lib/utils";
-
-const STATUS_STYLE: Record<string, string> = {
-  active: "bg-red-500/15 text-red-400 border-red-500/25",
-  dormant: "bg-amber-500/15 text-amber-400 border-amber-500/25",
-  concluded: "bg-slate-500/15 text-slate-400 border-slate-500/25",
-};
+import { relativeTime } from "@/lib/utils";
 
 export function CampaignsCard() {
-  const { data, isLoading } = useCampaigns({ status: "active", limit: 8 });
+  const { data, isLoading } = useCampaigns({ limit: 8 });
 
   return (
     <div className="cyber-card flex flex-col h-full">
       <div className="flex items-center gap-2 px-5 pt-4 pb-2 border-b border-line shrink-0">
         <Crosshair className="w-4 h-4 text-cyan-400" aria-hidden="true" />
         <h2 className="text-sm font-semibold text-slate-200 tracking-wide uppercase">
-          Active Campaigns
+          Recent Campaigns
         </h2>
-        <span className="ml-auto flex items-center gap-1.5">
-          {data && data.total > 0 && (
-            <>
-              <span className="relative flex w-2 h-2">
-                <span className="absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75 animate-ping" />
-                <span className="relative inline-flex w-2 h-2 rounded-full bg-red-500" />
-              </span>
-              <span className="text-xs text-slate-500">{data.total} active</span>
-            </>
-          )}
-        </span>
+        <Link href="/campaigns" className="ml-auto text-xs text-cyan-400">
+          {data ? `All ${data.total} ↗` : "All ↗"}
+        </Link>
       </div>
 
       <div className="flex-1 overflow-y-auto divide-y divide-line">
@@ -45,7 +32,7 @@ export function CampaignsCard() {
           </div>
         )}
         {(data?.items ?? []).map((campaign) => (
-          <div key={campaign.id} className="px-5 py-3.5 hover:bg-white/[0.03] transition-colors duration-150 cursor-pointer">
+          <Link key={campaign.id} href={"/campaigns/" + campaign.id} className="block px-5 py-3.5 hover:bg-white/[0.03] transition-colors duration-150 cursor-pointer">
             <div className="flex items-start gap-3 justify-between">
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-slate-200 truncate">{campaign.name}</p>
@@ -55,14 +42,6 @@ export function CampaignsCard() {
                   </p>
                 )}
               </div>
-              <span
-                className={cn(
-                  "text-xs px-2 py-0.5 rounded border font-medium shrink-0",
-                  STATUS_STYLE[campaign.status] ?? STATUS_STYLE.dormant
-                )}
-              >
-                {campaign.status}
-              </span>
             </div>
             <div className="flex items-center gap-2 mt-2 flex-wrap">
               {campaign.campaign_type && (
@@ -70,22 +49,17 @@ export function CampaignsCard() {
                   {campaign.campaign_type}
                 </span>
               )}
-              {campaign.target_sectors.slice(0, 2).map((s) => (
-                <span key={s} className="text-xs px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 border border-purple-500/20">
-                  {s}
-                </span>
-              ))}
-              {campaign.target_regions.slice(0, 3).map((r) => (
-                <span key={r} className="text-xs text-slate-600 font-mono">{r}</span>
-              ))}
+              {campaign.actors.length > 0 && (
+                <span className="text-xs text-slate-400">{campaign.actors.join(", ")}</span>
+              )}
               <span className="ml-auto text-xs text-slate-600">
-                {relativeTime(campaign.start_date)}
+                {relativeTime(campaign.last_activity)}
               </span>
             </div>
-          </div>
+          </Link>
         ))}
         {!isLoading && !data?.items.length && (
-          <div className="p-8 text-center text-slate-600 text-sm">No active campaigns</div>
+          <div className="p-8 text-center text-slate-600 text-sm">No campaigns imported yet</div>
         )}
       </div>
     </div>

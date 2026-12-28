@@ -127,7 +127,8 @@ async def run_all_feeds(force=False):
         result = await db.execute(select(Feed).where(Feed.enabled == True))  # noqa: E712
         feeds = result.scalars().all()
 
-    feeds.sort(key=lambda f: {"first_epss": 1, "osv": 2}.get(f.feed_type, 0))
+    # Wiz links campaigns to ATT&CK records, so it follows them. Enrichment runs last.
+    feeds.sort(key=lambda f: {"wiz_stix": 1, "first_epss": 2, "osv": 3}.get(f.feed_type, 0))
     for feed in feeds:
         if not force:
             try:

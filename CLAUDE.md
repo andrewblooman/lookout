@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Lookout is a threat intelligence platform. It collects, correlates, and presents cyber threat data from CISA KEV, RSS news feeds, MITRE ATT&CK, Malpedia, and seed data. The stack is **FastAPI + Python 3.13** (backend) and **Next.js 15 App Router** (frontend), containerised with Docker Compose.
+Lookout is a threat intelligence platform. It collects, correlates, and presents cyber threat data from CISA KEV, RSS news feeds, MITRE ATT&CK, Malpedia, and the Wiz Cloud Threat Landscape. The stack is **FastAPI + Python 3.13** (backend) and **Next.js 15 App Router** (frontend), containerised with Docker Compose.
 
 ---
 
@@ -65,12 +65,11 @@ No test suite is wired up yet. Backend syntax is validated with `py_compile`.
 
 ---
 
-## Seed data
+## Initial data
 
-Seed runs once on startup if `actors` table is empty (`SEED_ON_EMPTY=true`). It uses **name-based lookups** to wire explicit actor→campaign→IOC relationships — do not revert to index-based (`i % len(actors)`) assignment.
+There is no seed or sample intelligence. `ensure_default_feeds()` in `services/ingest/default_feeds.py` adds the default feeds when the `feeds` table is empty. Do not add mock records.
 
-| Entity    | Count | Notes |
-|-----------|-------|-------|
+-----------|-------|-------|
 | Actors    | 44    | Russian, Chinese, NK, Iranian, criminal/RaaS, and other APTs |
 | Campaigns | 9     | Each has an `"actor"` key matched by name in `seed_if_empty()` |
 | IOCs      | 29    | 7-tuple: `(type, value, confidence, tags, source, actor_name, campaign_name)` |
@@ -89,7 +88,7 @@ All source is under `backend/app/`.
 
 **Startup sequence** (`main.py` lifespan):
 1. `Base.metadata.create_all` — creates tables if missing (use Alembic for schema migrations in prod)
-2. `seed_if_empty()` — populates the DB with realistic mock data only if the `actors` table is empty; controlled by `SEED_ON_EMPTY` env var
+2. `ensure_default_feeds()` — adds the default feeds if none exist
 3. `start_scheduler()` — starts APScheduler and immediately fires `run_all_feeds()` as a background asyncio task; thereafter runs every hour
 
 **Request path**: `main.py` → `api/v1/router.py` → individual route files → models/services.
@@ -107,7 +106,7 @@ All source is under `backend/app/`.
 2. Add it to `models/__init__.py`
 3. Add a Pydantic schema in `schemas/`
 4. Add route file in `api/v1/`, register it in `api/v1/router.py`
-5. Add seed entries in `services/ingest/seed.py`
+5. Add a default feed in `services/ingest/default_feeds.py` if it has a source
 
 ---
 

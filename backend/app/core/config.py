@@ -9,7 +9,6 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000"
     ingest_interval_hours: int = 6
     feed_secret_key: str = ""
-    seed_on_empty: bool = True
 
     @property
     def cors_origins_list(self) -> list[str]:
