@@ -123,6 +123,7 @@ export interface HeatmapPoint {
 
 export interface Paginated<T> {
   total: number;
+  sparse?: number;
   items: T[];
 }
 

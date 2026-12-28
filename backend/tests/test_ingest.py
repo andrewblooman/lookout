@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.scheduler import feed_due
 from app.db.session import engine
 from app.models import Actor, Campaign, EntityEvidence, IOC, Malware, Relationship
-from app.services.ingest import alienvault, context, stix_generic, urlhaus_csv
+from app.services.ingest import alienvault, context, malpedia, stix_generic, urlhaus_csv
 from app.services.lifecycle import merge_sightings, parse_timestamp, store_indicators
 from app.services.relevance import matched
 
@@ -107,6 +107,17 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
               self.assertRaisesRegex(ValueError, "2 of 3 .*0001, CVE-2024-0002")):
             await context.run_osv(context.OSV)
         self.assertEqual(lookup.await_count, 3)
+
+    async def test_malpedia_waits_when_rate_limited(self):
+        replies = [httpx.Response(429, headers={"Retry-After": "3"}), httpx.Response(200, json={"A": {}})]
+        with patch.object(malpedia.asyncio, "sleep", AsyncMock()) as sleep:
+            async with _Client(transport=httpx.MockTransport(lambda _: replies.pop(0))) as client:
+                self.assertEqual(await malpedia._get(client, "https://x.invalid"), {"A": {}})
+            sleep.assert_awaited_once_with(3)
+            for reply in (httpx.Response(429), httpx.Response(200, json={})):
+                async with _Client(transport=httpx.MockTransport(lambda _: reply)) as client:
+                    with self.assertRaises((httpx.HTTPStatusError, ValueError)):
+                        await malpedia._get(client, "https://x.invalid")
 
 
 @unittest.skipUnless(os.getenv("LOOKOUT_DB_TESTS"), "requires initialised PostgreSQL")
@@ -217,3 +228,59 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row.count for row in trend], [0, 1])
         trend = await campaign_trend(months=2, include_sparse=False, query=matching_campaigns(q="Old " + tag), db=self.db)
         self.assertEqual([row.count for row in trend], [0, 0])
+
+    async def test_malpedia_actors(self):
+        from app.api.v1.actors import list_actors
+        from app.api.v1.evidence import evidence
+        from app.api.v1.graph import get_graph
+        from app.services.ingest.attack_evidence import import_attack_evidence
+        tag = uuid.uuid4().hex
+        code = "G" + tag
+        text = "ATT&CK wrote this description of the group."
+        group = Actor(name="Group " + tag, aliases=["Alias " + tag], description=text, mitre_group_id=code,
+                      source="mitre_attack")
+        self.db.add(group)
+        await self.db.flush()
+        actors = {
+            "a": {"value": "alias-" + tag, "description": "Malpedia text", "meta": {
+                "country": "PS", "synonyms": ["Extra " + tag], "refs": ["https://example.com/a", "ftp://x"]}},
+            "b": {"value": "New " + tag, "description": "A described actor that only Malpedia publishes.", "meta": {}},
+            "c": {"value": "Bare " + tag, "meta": {"refs": ["https://example.com/c"]}},
+            "d": {"value": "Shared " + tag, "meta": {"synonyms": ["Group " + tag]}},
+        }
+        for key, data in actors.items():
+            data["uuid"] = key + tag
+        families = {"win.x": {"common_name": "Fam " + tag, "attribution": ["Extra " + tag], "alt_names": [],
+                              "urls": ["https://example.com/f"], "updated": "2024-01-02"},
+                    "win.y": {"common_name": "Other " + tag, "attribution": ["Nobody " + tag]}}
+        for inserted in (3, 0):
+            result = await malpedia.import_malpedia(self.db, actors, families)
+            self.assertEqual((result["inserted"], result["families"], result["unattributed"]), (inserted, 1, 1))
+        self.assertEqual((group.description, group.origin_country), (text, "Palestine, State of"))
+
+        # A later ATT&CK import keeps what Malpedia added.
+        group.aliases = ["Alias " + tag]
+        await import_attack_evidence(self.db, {"objects": [dict(
+            id="intrusion-set--1", type="intrusion-set", name=group.name,
+            external_references=[{"source_name": "mitre-attack", "external_id": code,
+                                  "url": "https://attack.mitre.org/x"}])]})
+        await self.db.flush()
+        self.assertIn("Extra " + tag, group.aliases)
+        # An alias shared with another record does not break the earlier match.
+        self.db.add(Actor(name="Rival " + tag, aliases=["Alias " + tag], source="wiz"))
+        await self.db.flush()
+        self.assertEqual((await malpedia.import_malpedia(self.db, actors, families))["inserted"], 0)
+        profile = await evidence("actor", group.id, self.db)
+        self.assertEqual([r["url"] for r in profile["references"]],
+                         ["https://attack.mitre.org/x", "https://example.com/a"])
+        self.assertEqual([r["name"] for r in profile["related"]], ["Fam " + tag])
+        graph = await get_graph(q="", focus=group.id, days=0, db=self.db)
+        self.assertEqual([(e.type, e.evidence) for e in graph.edges],
+                         [("uses", malpedia._BASE + "/details/win.x")])
+
+        async def names(sparse):
+            page = await list_actors(skip=0, limit=20, country=None, motivation=None, q=tag,
+                                     include_sparse=sparse, db=self.db)
+            return page.total, page.sparse, {a.name.split()[0] for a in page.items}
+        self.assertEqual(await names(False), (2, 3, {"Group", "New"}))
+        self.assertEqual(await names(True), (5, 3, {"Group", "New", "Bare", "Shared", "Rival"}))

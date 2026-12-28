@@ -88,7 +88,7 @@ Live feeds (enabled by default, fire once on startup then hourly) will grow CVE 
 |------|------|---------------|
 | CISA Known Exploited Vulnerabilities | `cisa_kev` | No |
 | MITRE ATT&CK Enterprise | `mitre_attack` | No |
-| Malpedia actor list | `malpedia` | No |
+| Malpedia actors and malware families | `malpedia` | No |
 | NVD CVE (recent) | `nvd_cve` | No |
 | Wiz Cloud Threat Landscape (STIX) | `wiz_stix` | No |
 | Abuse.ch URLhaus IOCs | `urlhaus_iocs` | No |
@@ -396,6 +396,13 @@ The Enterprise ATT&CK feed imports malware families, supported platforms,
 source references, techniques and explicit group-to-malware relationships.
 Actor and malware pages link to each other and to a focused knowledge graph.
 Use the search box for names, aliases or ATT&CK IDs.
+
+Malpedia adds actors, references and the malware families it attributes to them.
+It fills gaps in ATT&CK and Wiz records without replacing their text. Actors match
+by name, or by an alias that points to one record. The actor list hides records
+with no description or links. Use **Show actors with little detail**, or
+`include_sparse=true` on `GET /api/v1/actors`, to include them. Wiz publishes only
+names for actors, so their profiles use linked campaigns and Malpedia.
 
 Campaigns come from the Wiz STIX feed and the Enterprise ATT&CK feed. Actors and
 malware match existing records by name or a unique alias, ignoring case and

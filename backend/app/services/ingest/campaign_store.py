@@ -38,6 +38,12 @@ class EntityIndex:
         return record
 
 
+def merge_rows(primary, extra, key):
+    """Append rows whose key is not already present."""
+    seen = {row[key] for row in primary}
+    return primary + [row for row in extra if row[key] not in seen]
+
+
 def entity_link(entity, kind, stamp):
     return dict(id=str(entity.id), name=entity.name, kind=kind, date=stamp.isoformat() if stamp else None)
 

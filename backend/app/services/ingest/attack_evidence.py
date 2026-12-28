@@ -6,7 +6,7 @@ import re
 from sqlalchemy import select
 
 from app.models import Actor, Malware, EntityEvidence
-from app.services.ingest.campaign_store import entity_link, store_campaigns
+from app.services.ingest.campaign_store import entity_link, merge_rows, store_campaigns
 from app.services.lifecycle import parse_timestamp
 
 
@@ -132,13 +132,23 @@ async def import_attack_evidence(db, bundle):
             entity_id=entity.id, kind=kind
         )
         evidence.external_id = external(obj)
+        # Keep what Malpedia added, which this feed does not publish.
+        before = evidence.details or {}
+        added = {field: [row for row in before.get(field, []) if row.get("source") == "malpedia"]
+                 for field in ("references", "links")}
+        terms = before.get("terms", [])
+        if kind == "actor":
+            known = {alias.casefold() for alias in entity.aliases or []}
+            entity.aliases = [*(entity.aliases or []), *(t for t in terms if t.casefold() not in known)]
         evidence.details = dict(
             created=obj.get("created"),
             modified=obj.get("modified"),
             platforms=obj.get("x_mitre_platforms", []),
-            references=references(obj),
+            terms=terms,
+            malpedia_id=before.get("malpedia_id"),
+            references=merge_rows(references(obj), added["references"], "url"),
             techniques=sorted(usage[oid].values(), key=lambda row: row["code"]),
-            links=sorted(linked[oid].values(), key=lambda row: row["name"]),
+            links=merge_rows(sorted(linked[oid].values(), key=lambda row: row["name"]), added["links"], "id"),
         )
         db.add(evidence)
     records = []
