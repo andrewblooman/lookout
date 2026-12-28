@@ -7,7 +7,7 @@ from pathlib import Path
 
 import maxminddb
 import pycountry
-from sqlalchemy import select, func, or_
+from sqlalchemy import select, func, or_, case
 
 from app.models import Actor, Campaign, IOC
 from app.services.lifecycle import observed, status
@@ -63,7 +63,9 @@ async def heatmap(db, layer, days):
                 else:
                     missing += 1
     elif layer == "actors":
-        stamp = func.coalesce(Actor.last_seen, Actor.first_seen)
+        # ATT&CK dates record edits to the page, not sightings of the actor.
+        stamp = case((Actor.source.is_distinct_from("mitre_attack"),
+                      func.coalesce(Actor.last_seen, Actor.first_seen)))
         query = select(Actor.id, Actor.name, Actor.origin_country, stamp, Actor.source)
         if cutoff:
             query = query.where(stamp.between(cutoff, now))

@@ -5,7 +5,7 @@ import logging
 from datetime import datetime, timezone
 
 import httpx
-from app.services.lifecycle import store_indicators
+from app.services.lifecycle import parse_timestamp, store_indicators
 
 from app.db.session import AsyncSessionLocal
 
@@ -30,21 +30,16 @@ async def run_urlhaus_csv_ingest(url: str) -> dict:
         for row in reader:
             if len(row) < 9:
                 continue
-            _, dateadded, ioc_url, url_status, _, _, tags_raw, _, _ = row[:9]
+            _, dateadded, ioc_url, url_status, last_online, _, tags_raw, _, _ = row[:9]
             ioc_url = ioc_url.strip()
             if not ioc_url:
                 continue
 
-            first_seen = None
-            if dateadded:
-                try:
-                    first_seen = datetime.strptime(dateadded.strip(), "%Y-%m-%d %H:%M:%S").replace(
-                        tzinfo=timezone.utc
-                    )
-                except ValueError:
-                    pass
+            online = url_status.strip() == "online"
+            first_seen = parse_timestamp(dateadded)
+            last_seen = parse_timestamp(last_online) or (now if online else first_seen)
 
-            confidence = 80 if url_status.strip() == "online" else 60
+            confidence = 80 if online else 60
             tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
 
             batch.append(dict(
@@ -53,7 +48,7 @@ async def run_urlhaus_csv_ingest(url: str) -> dict:
                 source="urlhaus",
                 confidence=confidence,
                 first_seen=first_seen,
-                last_seen=now,
+                last_seen=last_seen,
                 tags=tags,
             ))
             if len(batch) >= 500:

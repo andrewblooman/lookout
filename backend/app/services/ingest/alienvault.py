@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import httpx
-from app.services.lifecycle import store_indicators
+from app.services.lifecycle import parse_timestamp, store_indicators
 
 from app.db.session import AsyncSessionLocal
 from app.services.ioc_types import normalize_ioc_type
@@ -78,6 +78,7 @@ async def run_alienvault_ingest(url: str, token: str | None = None, since: datet
                 batch = []
                 for pulse in pulses:
                     pulse_tags = pulse.get("tags", [])
+                    pulse_date = parse_timestamp(pulse.get("modified")) or parse_timestamp(pulse.get("created"))
                     for indicator in pulse.get("indicators", []):
                         otx_type = indicator.get("type", "")
                         ioc_type = _TYPE_MAP.get(otx_type)
@@ -87,12 +88,15 @@ async def run_alienvault_ingest(url: str, token: str | None = None, since: datet
                         if not value:
                             continue
 
+                        # Editing a pulse does not re-observe its older indicators.
+                        seen = parse_timestamp(indicator.get("created")) or pulse_date or now
                         batch.append(dict(
                             type=normalize_ioc_type(ioc_type),
                             value=value,
                             source="alienvault_otx",
                             confidence=75,
-                            last_seen=now,
+                            first_seen=seen,
+                            last_seen=seen,
                             tags=pulse_tags[:10],
                         ))
                         if len(batch) >= 500:

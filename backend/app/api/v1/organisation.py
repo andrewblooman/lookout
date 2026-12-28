@@ -45,7 +45,7 @@ async def activity(db: AsyncSession = Depends(get_db)):
     from datetime import datetime, timedelta, timezone
     from sqlalchemy import select
     from app.models import NewsArticle
-    from app.services.relevance import mentions
+    from app.services.relevance import matched, mentions
 
     org = await profile(db)
     today = datetime.now(timezone.utc).date()
@@ -60,7 +60,7 @@ async def activity(db: AsyncSession = Depends(get_db)):
             continue
         day["total"] += 1
         text = f"{title} {summary or ''}"
-        labels = {m.split(" (")[0] for m in mentions(org.priorities, text)}
+        labels = {label for label, _ in matched(org.priorities, text)}
         if labels or mentions(org.stack, text):
             day["matched"] += 1
         for label in labels & topics.keys():

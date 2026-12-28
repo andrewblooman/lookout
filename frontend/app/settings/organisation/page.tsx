@@ -22,7 +22,7 @@ export default function OrganisationPage() {
     onSuccess: (saved) => {
       cache.setQueryData(["organisation"], saved);
       setDraft(undefined);
-      for (const key of ["news", "cves"]) cache.invalidateQueries({ queryKey: [key] });
+      for (const queryKey of [["news"], ["cves"], ["iocs", "evidence"]]) cache.invalidateQueries({ queryKey });
     },
   });
   const style = "mt-2 block w-full rounded-lg border border-slate-600 bg-transparent p-3 text-sm";

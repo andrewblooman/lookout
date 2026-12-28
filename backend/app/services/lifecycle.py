@@ -1,5 +1,5 @@
 """Read-time expiry and persistent analyst decisions shared by Lookout and SIEM."""
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, func, case, literal
 from sqlalchemy.dialects.postgresql import insert
 
@@ -41,11 +41,35 @@ async def present(db, rows):
     return items
 
 
+def parse_timestamp(value):
+    """Provider dates are UTC unless marked otherwise. Unusable values become None."""
+    try:
+        dt = datetime.fromisoformat(value.strip().replace(" UTC", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def merge_sightings(rows):
+    """One row per indicator: full date range, other fields from the newest sighting."""
+    merged = {}
+    for row in rows:
+        row = dict(row, first_seen=row.get("first_seen"), last_seen=row.get("last_seen"))
+        key = row["type"], row["value"]
+        if other := merged.get(key):
+            old, new = (r["last_seen"] or r["first_seen"] for r in (other, row))
+            dates = [d for r in (other, row) for d in (r["first_seen"], r["last_seen"]) if d]
+            newest = other if old and (not new or new < old) else row
+            row = dict(newest, first_seen=min(dates, default=None), last_seen=max(dates, default=None))
+        merged[key] = row
+    return merged
+
+
 async def store_indicators(db, rows):
     """Keep original attribution and track later providers even on conflicts."""
     if not rows:
         return 0
-    by_key = {(r["type"], r["value"]): r for r in rows}
+    by_key = merge_sightings(rows)
     if len({r["source"] for r in rows}) > 1:
         raise ValueError("Batch must contain one provider")
     stmt = insert(IOC).values(list(by_key.values()))
@@ -57,8 +81,7 @@ async def store_indicators(db, rows):
         set_={
             "source": func.coalesce(IOC.source, incoming.source),
             "first_seen": func.least(IOC.first_seen, incoming.first_seen, IOC.last_seen, incoming.last_seen),
-            "last_seen": func.greatest(IOC.last_seen, incoming.last_seen,
-                                       case((incoming.first_seen > observed, incoming.first_seen))),
+            "last_seen": func.greatest(IOC.last_seen, incoming.last_seen, IOC.first_seen, incoming.first_seen),
             "confidence": case((same & newer, incoming.confidence), else_=IOC.confidence),
             "tags": case((same & newer, incoming.tags), else_=IOC.tags),
         }).returning(IOC.id, IOC.type, IOC.value)

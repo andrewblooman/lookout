@@ -120,8 +120,9 @@ async def evidence(kind: str, uid: uuid.UUID, db: AsyncSession = Depends(get_db)
     direct = {"actor": IOC.actor_id == uid, "campaign": IOC.campaign_id == uid}.get(
         kind
     )
-    if kind == "malware" and item.campaign_id:
-        direct = IOC.campaign_id == item.campaign_id
+    campaign_ids = {c.id for c in campaigns}
+    if kind == "malware" and campaign_ids:
+        direct = IOC.campaign_id.in_(campaign_ids)
     archived = details.get("indicators", [])
     archive_pairs = {(i["type"], i["value"]) for i in archived}
     terms = sorted(
@@ -152,7 +153,7 @@ async def evidence(kind: str, uid: uuid.UUID, db: AsyncSession = Depends(get_db)
             kind == "campaign" and i.campaign_id == uid
         ):
             reason = "Direct link"
-        elif kind == "malware" and i.campaign_id and i.campaign_id == item.campaign_id:
+        elif kind == "malware" and i.campaign_id in campaign_ids:
             reason = "Shared campaign"
         elif (i.type, i.value) in archive_pairs:
             reason = "Report value"

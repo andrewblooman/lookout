@@ -1,8 +1,6 @@
 """Authenticated abuse.ch feeds. Only retrieve indicator metadata."""
-from datetime import datetime, timezone
-
 import httpx
-from app.services.lifecycle import store_indicators
+from app.services.lifecycle import parse_timestamp, store_indicators
 
 from app.db.session import AsyncSessionLocal
 
@@ -13,22 +11,14 @@ TYPES = {"domain": "domain", "url": "url", "ip:port": "ip:port",
          "sha256_hash": "hash-sha256", "md5_hash": "hash-md5", "sha1_hash": "hash-sha1"}
 
 
-def _timestamp(value):
-    if not value:
-        return None
-    dt = datetime.fromisoformat(value.replace(" UTC", "+00:00"))
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-
-
 async def _store(source, indicators):
-    rows = {}
+    values = []
     for kind, value, score, first, last, tags in indicators:
         if not kind or not value:
             continue
-        rows[kind, value] = dict(type=kind, value=value, source=source, confidence=int(score),
-                                 first_seen=_timestamp(first), last_seen=_timestamp(last),
-                                 tags=list(dict.fromkeys(t for t in tags if t)))
-    values = list(rows.values())
+        values.append(dict(type=kind, value=value, source=source, confidence=int(score),
+                           first_seen=parse_timestamp(first), last_seen=parse_timestamp(last),
+                           tags=list(dict.fromkeys(t for t in tags if t))))
     count = 0
     async with AsyncSessionLocal() as db:
         for offset in range(0, len(values), 500):
@@ -62,7 +52,8 @@ async def run_threatfox_ingest(url: str, token: str | None = None) -> dict:
         raise ValueError(f"ThreatFox requires {THREATFOX} and an Auth-Key")
     async with httpx.AsyncClient(timeout=30) as client:
         resp = await client.post(url, headers={"Auth-Key": token},
-                                 json={"query": "get_iocs", "days": 1})
+                                 # Overlap daily polls so scheduling jitter leaves no gap.
+                                 json={"query": "get_iocs", "days": 2})
         resp.raise_for_status()
         data = resp.json()
     if data.get("query_status") == "no_result":

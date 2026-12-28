@@ -199,7 +199,8 @@ Treat them as historical leads and check freshness before acting.
 
 The scheduler checks enabled feeds on startup and at the global
 `INGEST_INTERVAL_HOURS` interval. Each feed is eligible after its own polling
-interval has elapsed since the last successful import or cached attempt.
+interval has elapsed since the last successful import or cached attempt. A tolerance
+of half the shorter interval keeps feeds aligned with the scheduler tick.
 Redis retains attempts until the next eligible time. Manual refresh bypasses
 this timing check.
 
@@ -209,7 +210,7 @@ Use the same abuse.ch Auth-Key in each feed's token field. Keep the key out of U
 
 | Feed type | URL | Coverage per run |
 |---|---|---|
-| ThreatFox | `https://threatfox-api.abuse.ch/api/v1/` | Previous day of indicators, including IP and port pairs |
+| ThreatFox | `https://threatfox-api.abuse.ch/api/v1/` | Previous two days of indicators, including IP and port pairs |
 | URLhaus API | `https://urlhaus-api.abuse.ch/v1/urls/recent/` | Recent URLs |
 | URLhaus API | `https://urlhaus-api.abuse.ch/v1/payloads/recent/` | Recent payload hashes |
 
@@ -310,7 +311,8 @@ largest country count in the current view. Dot locations are country centroids.
   IP:port indicators. Even the all-dates view excludes expired and suppressed
   records. Location describes address infrastructure, not actor nationality.
 - Actor origins use recorded attribution. Time filters use last seen, falling
-  back to first seen. Undated records appear only in the all-dates view.
+  back to first seen. ATT&CK actors count as undated because their dates record
+  page edits. Undated records appear only in the all-dates view.
 - Campaign targets count each campaign once per recorded country. The active
   layer also requires active status. Time filters check the campaign date
   range. These targets do not establish actual victimisation.
@@ -347,7 +349,8 @@ file. Smaller territories may only be accessible via the country selector.
 The IOCs page retains historical records. The default lifetimes are 30 days for
 IP addresses, IP:port and URLs, 90 days for domains and 365 days for hashes.
 The clock uses last seen, first seen or creation time, in that order. Some
-connectors use import time as a sighting. Aging starts at 75% of lifetime.
+connectors use import time as a sighting, including STIX feeds for indicators
+that are still listed and valid. OTX and URLhaus use provider dates. Aging starts at 75% of lifetime.
 Adjusted confidence falls linearly from the source score toward half the source
 score during the lifetime and becomes zero on expiry. These are heuristics.
 

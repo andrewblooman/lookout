@@ -1,0 +1,171 @@
+import json
+import os
+import unittest
+import uuid
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.scheduler import feed_due
+from app.db.session import engine
+from app.models import Actor, Campaign, IOC, Malware, Relationship
+from app.services.ingest import alienvault, context, stix_generic, urlhaus_csv
+from app.services.lifecycle import merge_sightings, parse_timestamp, store_indicators
+from app.services.relevance import matched
+
+NOW = datetime.now(timezone.utc)
+_Client = httpx.AsyncClient
+
+
+def ago(**kwargs):
+    return NOW - timedelta(**kwargs)
+
+
+class SchedulerTests(unittest.TestCase):
+    def test_matching_tick_is_not_skipped(self):
+        tick = NOW + timedelta(hours=6)
+        feed = SimpleNamespace(poll_interval_hours=6, last_ingested_at=NOW + timedelta(minutes=1))
+        with patch("app.core.config.settings.ingest_interval_hours", 6):
+            self.assertTrue(feed_due(feed, tick, NOW + timedelta(seconds=5)))
+            feed.poll_interval_hours = 24
+            self.assertFalse(feed_due(feed, NOW + timedelta(hours=18)))
+            self.assertTrue(feed_due(feed, NOW + timedelta(hours=24)))
+
+
+class SightingTests(unittest.TestCase):
+    def test_parse_timestamp(self):
+        expected = datetime(2024, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+        for value in ["2024-01-02 03:04:05", "2024-01-02 03:04:05 UTC", "2024-01-02T03:04:05Z"]:
+            self.assertEqual(parse_timestamp(value), expected)
+        for value in [None, "", "None"]:
+            self.assertIsNone(parse_timestamp(value))
+
+    def test_merge_ignores_input_order(self):
+        old = dict(type="ip", value="1.1.1.1", confidence=10, first_seen=ago(days=90), last_seen=ago(days=60))
+        new = dict(type="ip", value="1.1.1.1", confidence=90, first_seen=ago(days=1))
+        for rows in ([old, new], [new, old]):
+            row = merge_sightings(rows)["ip", "1.1.1.1"]
+            self.assertEqual((row["confidence"], row["first_seen"], row["last_seen"]),
+                             (90, ago(days=90), ago(days=1)))
+
+    def test_label_with_brackets(self):
+        label = "Business email compromise (BEC)"
+        self.assertEqual({name for name, _ in matched([label + " | BEC"], "A BEC case")}, {label})
+
+    def test_stix_dates(self):
+        first = ago(days=400)
+        obj = {"valid_from": first.isoformat()}
+        self.assertEqual(stix_generic._sighting_dates(obj, NOW), (first, NOW))
+        obj["valid_until"] = ago(days=100).isoformat()
+        self.assertEqual(stix_generic._sighting_dates(obj, NOW), (first, first))
+
+
+class ConnectorTests(unittest.IsolatedAsyncioTestCase):
+    async def run_feed(self, module, run, body):
+        """Run a connector against a canned response and return the rows it stores."""
+        rows = []
+
+        async def store(_, batch):
+            rows.extend(batch)
+
+        transport = httpx.MockTransport(lambda _: httpx.Response(200, text=body))
+        with (patch.object(module.httpx, "AsyncClient", lambda **_: _Client(transport=transport)),
+              patch.object(module, "store_indicators", store),
+              patch.object(module, "AsyncSessionLocal", return_value=AsyncMock())):
+            await run()
+        return {r["value"]: r for r in rows}
+
+    async def test_otx_uses_indicator_date(self):
+        body = json.dumps({"results": [{"modified": "2026-01-01T00:00:00", "indicators": [
+            {"type": "IPv4", "indicator": "1.1.1.1", "created": "2019-05-01T00:00:00"},
+            {"type": "IPv4", "indicator": "8.8.8.8"}]}]})
+        rows = await self.run_feed(
+            alienvault, lambda: alienvault.run_alienvault_ingest("https://otx.alienvault.com", token="x"), body)
+        self.assertEqual(rows["1.1.1.1"]["last_seen"].year, 2019)
+        self.assertEqual(rows["8.8.8.8"]["last_seen"].year, 2026)
+
+    async def test_urlhaus_offline_is_not_a_new_sighting(self):
+        body = ('"1","2020-01-01 00:00:00","http://a.invalid","offline","2020-02-01 00:00:00","t","x","l","r"\n'
+                '"2","2020-01-01 00:00:00","http://b.invalid","offline","","t","x","l","r"\n'
+                '"3","2020-01-01 00:00:00","http://c.invalid","online","","t","x","l","r"\n')
+        rows = await self.run_feed(urlhaus_csv, lambda: urlhaus_csv.run_urlhaus_csv_ingest("https://x.invalid"), body)
+        self.assertEqual(rows["http://a.invalid"]["last_seen"].month, 2)
+        self.assertEqual(rows["http://b.invalid"]["last_seen"].month, 1)
+        self.assertGreaterEqual(rows["http://c.invalid"]["last_seen"], NOW)
+
+    async def test_osv_continues_after_failure(self):
+        ids = ["CVE-2024-0001", "CVE-2024-0002", "CVE-2024-0003"]
+        lookup = AsyncMock(side_effect=[httpx.ReadTimeout("slow"), ValueError("bad"), None])
+        session = AsyncMock()
+        session.__aenter__.return_value.scalars.return_value = ids
+        with (patch.object(context, "lookup_osv", lookup),
+              patch.object(context, "AsyncSessionLocal", return_value=session),
+              self.assertRaisesRegex(ValueError, "2 of 3 .*0001, CVE-2024-0002")):
+            await context.run_osv(context.OSV)
+        self.assertEqual(lookup.await_count, 3)
+
+
+@unittest.skipUnless(os.getenv("LOOKOUT_DB_TESTS"), "requires initialised PostgreSQL")
+class DatabaseTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.conn = await engine.connect()
+        self.transaction = await self.conn.begin()
+        self.db = AsyncSession(bind=self.conn, join_transaction_mode="create_savepoint", expire_on_commit=False)
+
+    async def asyncTearDown(self):
+        await self.db.close()
+        await self.transaction.rollback()
+        await self.conn.close()
+        await engine.dispose()
+
+    async def test_older_provider_keeps_recent_observation(self):
+        row = dict(type="domain", value=f"{uuid.uuid4()}.invalid", source="one", confidence=80)
+        await store_indicators(self.db, [dict(row, first_seen=ago(days=1))])
+        await store_indicators(self.db, [dict(row, source="two", first_seen=ago(days=900))])
+        ioc = await self.db.scalar(select(IOC).where(IOC.value == row["value"]))
+        self.assertEqual((ioc.first_seen, ioc.last_seen), (ago(days=900), ago(days=1)))
+
+    async def test_attack_actors_are_undated(self):
+        from app.services.geography import heatmap
+        actors = [Actor(name=str(uuid.uuid4()), origin_country="Iceland", source=source, last_seen=ago(hours=1))
+                  for source in ("mitre_attack", "analyst", None)]
+        self.db.add_all(actors)
+        await self.db.flush()
+        points = (await heatmap(self.db, "actors", 7))["points"]
+        ids = {e["id"] for p in points if p["country"] == "IS" for e in p["examples"]}
+        self.assertEqual(ids & {a.id for a in actors}, {actors[1].id, actors[2].id})
+
+    async def test_graph_preserves_metadata_and_types(self):
+        from app.api.v1.graph import get_graph
+        actor = Actor(name=str(uuid.uuid4()))
+        self.db.add(actor)
+        await self.db.flush()
+        campaign = Campaign(name=str(uuid.uuid4()), actor_id=actor.id, target_sectors=["Test sector"],
+                            start_date=NOW)
+        self.db.add(campaign)
+        await self.db.flush()
+        self.db.add(Relationship(source_type="campaign", source_id=campaign.id, target_type="actor",
+                                 target_id=actor.id, relationship_type="attributed_to", confidence=90))
+        await self.db.flush()
+        graph = await get_graph(q="", focus=actor.id, days=0, db=self.db)
+        self.assertEqual([e.confidence for e in graph.edges], [90])
+        overview = await get_graph(q="", focus=None, days=0, db=self.db)
+        self.assertIn("targets", {e.type for e in overview.edges})
+        self.assertLessEqual(len(overview.edges), 100)
+
+    async def test_seed_campaign_indicators(self):
+        from app.api.v1.evidence import evidence
+        name = str(uuid.uuid4())
+        campaign = Campaign(name=str(uuid.uuid4()))
+        self.db.add(campaign)
+        await self.db.flush()
+        canonical = Malware(name=name, source="mitre_attack")
+        ioc = IOC(type="domain", value=f"{name}.invalid", campaign_id=campaign.id, tags=[])
+        self.db.add_all([canonical, Malware(name=name, source="seed", campaign_id=campaign.id), ioc])
+        await self.db.flush()
+        result = await evidence("malware", canonical.id, self.db)
+        self.assertEqual([(i["id"], i["reason"]) for i in result["local_iocs"]], [(ioc.id, "Shared campaign")])

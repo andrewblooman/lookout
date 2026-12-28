@@ -15,8 +15,13 @@ _running_feeds_lock = threading.Lock()
 
 
 def feed_due(feed, now, attempted=None):
+    from app.core.config import settings
+    interval = timedelta(hours=max(1, feed.poll_interval_hours))
+    # Attempts are recorded after the tick that started them, so an exact comparison
+    # would always miss the matching tick and wait for the one after it.
+    tolerance = min(interval, timedelta(hours=settings.ingest_interval_hours)) / 2
     last = max((t for t in (attempted, feed.last_ingested_at) if t), default=None)
-    return last is None or now - last >= timedelta(hours=max(1, feed.poll_interval_hours))
+    return last is None or now - last >= interval - tolerance
 
 
 def decrypt_feed_token(feed) -> str | None:

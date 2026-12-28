@@ -12,12 +12,17 @@ def pattern(terms):
     return "(" + "|".join(re.escape(term).replace(r"\ ", " ") for term in sorted(terms, key=len, reverse=True)) + ")"
 
 
-def mentions(lines, text):
+def matched(lines, text):
+    """(label, matched term) pairs, with labels exactly as configured."""
     terms = aliases(lines)
     if not terms:
-        return []
+        return set()
     found = re.findall(r"(?<!\w)" + pattern(terms) + r"(?!\w)", text.casefold())
-    return sorted({f"{terms[key]} ({key})" if terms[key].casefold() != key else terms[key] for key in found})
+    return {(terms[key], key) for key in found}
+
+
+def mentions(lines, text):
+    return sorted({f"{label} ({key})" if label.casefold() != key else label for label, key in matched(lines, text)})
 
 
 def sql_mentions(lines, text):

@@ -48,13 +48,22 @@ export function Briefing() {
           <span><b className="accent">●</b> Profile matches</span><span>● All articles</span>
         </div>
         {activity.isError && <p>Activity unavailable</p>}
-        <div className="bars">
+        <div className="bars" aria-hidden="true">
           {days.map(d => <div className="column" key={d.date} title={d.date+" · "+d.matched+" matches / "+d.total+" articles"}>
             <div className="bar" style={{height:100*d.total/peak+"%"}}/>
             <div className="bar matched" style={{height:100*d.matched/peak+"%"}}/>
           </div>)}
         </div>
-        <div className="row muted mt-2">{[0,7,14,21,29].map(i => <span key={i}>{days[i]?.date.slice(5)}</span>)}</div>
+        <div className="row muted mt-2" aria-hidden="true">{[0,7,14,21,29].map(i => <span key={i}>{days[i]?.date.slice(5)}</span>)}</div>
+        {days.length > 0 && <details className="mt-2 text-xs">
+          <summary className="cursor-pointer muted">Daily counts</summary>
+          <div className="max-h-48 overflow-auto mt-2" tabIndex={0} role="region" aria-label="Daily article counts">
+            <table className="w-full text-left tabular-nums">
+              <thead><tr><th scope="col">Date</th><th scope="col">Matches</th><th scope="col">Articles</th></tr></thead>
+              <tbody>{days.map(d => <tr key={d.date}><th scope="row" className="font-normal">{d.date}</th><td>{d.matched}</td><td>{d.total}</td></tr>)}</tbody>
+            </table>
+          </div>
+        </details>}
       </section>
       <section className="panel">
         <div className="row"><h2>Priority topics</h2><span className="muted">30 days</span></div>

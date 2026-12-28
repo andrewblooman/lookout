@@ -3,9 +3,10 @@
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone, timedelta
+from itertools import zip_longest
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select, or_
+from sqlalchemy import func, select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
@@ -65,14 +66,17 @@ async def get_graph(
             observed_at=stamp,
             confidence=confidence,
         )
-        edges[edge.source, edge.target, relation] = edge
+        # Stored relationships load first and keep their evidence and confidence.
+        edges.setdefault((edge.source, edge.target, relation), edge)
 
     def facet(label, kind):
         uid = uuid.uuid5(uuid.NAMESPACE_URL, f"lookout/{kind}/{label.casefold()}")
         add(uid, kind, label)
         return uid
 
-    explicit = (await db.scalars(select(Relationship))).all()
+    explicit = (
+        await db.scalars(select(Relationship).order_by(Relationship.created_at.desc()))
+    ).all()
     refs = {i for r in explicit for i in (r.source_id, r.target_id)}
     if focus:
         refs.add(focus)
@@ -217,7 +221,13 @@ async def get_graph(
                 item.last_seen or item.first_seen or item.created_at,
             )
 
-    articles = (await db.scalars(select(NewsArticle))).all()
+    recent = select(NewsArticle)
+    if cutoff:
+        # Older articles cannot contribute an edge, so do not load them.
+        recent = recent.where(
+            func.coalesce(NewsArticle.published_at, NewsArticle.created_at) >= cutoff
+        )
+    articles = (await db.scalars(recent)).all()
     identifiers = {vid for a in articles for vid in a.extracted_cves or []}
     criteria = [
         CVE.cve_id.in_(identifiers),
@@ -289,7 +299,9 @@ async def get_graph(
         groups = defaultdict(list)
         for edge in candidates:
             groups[edge.type].append(edge)
-        candidates = [e for group in groups.values() for e in group[:18]]
+        candidates = [
+            e for tier in zip_longest(*groups.values()) for e in tier if e is not None
+        ]
     shown = candidates[:100]
     ids = {key for edge in shown for key in (edge.source, edge.target)}
     if not days:

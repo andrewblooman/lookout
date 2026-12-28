@@ -3,6 +3,7 @@ import asyncio
 import csv
 import gzip
 import io
+import logging
 import re
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
@@ -13,6 +14,8 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.db.session import AsyncSessionLocal
 from app.models.cve import CVE, CVEContext
+
+logger = logging.getLogger(__name__)
 
 EPSS = "https://epss.cyentia.com/epss_scores-current.csv.gz"
 OSV = "https://api.osv.dev/v1/vulns"
@@ -77,9 +80,18 @@ async def run_osv(url):
                       CVEContext.epss.desc().nullslast(), CVE.cve_id.desc()).limit(100)
         ))
     async with httpx.AsyncClient(timeout=20) as client:
+        failed = []
         for cve in ids:
-            await lookup_osv(client, cve)
+            try:
+                await lookup_osv(client, cve)
+            except (httpx.HTTPError, ValueError) as exc:
+                logger.warning("OSV lookup failed for %s: %r", cve, exc)
+                failed.append(cve)
             await asyncio.sleep(0.1)
+    if failed:
+        # The other results are already committed. Surface the failures on the feed;
+        # these CVEs stay unchecked and are retried on the next run.
+        raise ValueError(f"OSV: {len(failed)} of {len(ids)} lookups failed: {', '.join(failed)}")
     return len(ids)
 
 
