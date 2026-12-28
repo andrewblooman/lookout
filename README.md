@@ -1,10 +1,10 @@
 # Lookout
 
-![Python](https://img.shields.io/badge/Python-3.13-3776ab?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white)
-![Next.js](https://img.shields.io/badge/Next.js-15-000000?logo=nextdotjs&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169e1?logo=postgresql&logoColor=white)
-![Redis](https://img.shields.io/badge/Redis-7-dc382d?logo=redis&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.15-3776ab?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.169-009688?logo=fastapi&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-19-4169e1?logo=postgresql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-8.12-dc382d?logo=redis&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ed?logo=docker&logoColor=white)
 ![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)
 
@@ -15,7 +15,7 @@ A threat intelligence platform that collects, correlates, and presents cyber thr
 
 ## Features
 
-- **Dashboard** — threat level summary, attack origin globe, active campaigns, latest KEV CVEs, and news feed
+- **Dashboard** — organisation and global views, country heatmap, priority queues and article activity
 - **APTs** — 44 seeded threat actors with MITRE ATT&CK IDs, aliases, country attribution, motivation, and campaign links
 - **Campaigns** — 9 attributed campaigns explicitly linked to their responsible actor and associated IOCs
 - **IOCs** — indicators of compromise with per-type summary widgets, confidence scoring, actor/campaign attribution, and full-text search
@@ -29,11 +29,11 @@ A threat intelligence platform that collects, correlates, and presents cyber thr
 
 | Layer     | Technology                                      |
 |-----------|-------------------------------------------------|
-| Backend   | FastAPI + Python 3.13, SQLAlchemy 2 (async)     |
-| Database  | PostgreSQL 16                                   |
-| Cache     | Redis 7                                         |
+| Backend   | FastAPI + Python 3.15, SQLAlchemy 2 (async)     |
+| Database  | PostgreSQL 19                                   |
+| Cache     | Redis 8.12                                         |
 | Scheduler | APScheduler (background, hourly ingest)         |
-| Frontend  | Next.js 15 App Router, TanStack Query, Tailwind |
+| Frontend  | Next.js 16 App Router, TanStack Query, Tailwind |
 | Container | Docker Compose (prod + dev override)            |
 
 ---
@@ -43,7 +43,7 @@ A threat intelligence platform that collects, correlates, and presents cyber thr
 ```bash
 # Copy env and generate a Fernet key
 cp .env.example .env
-python3.13 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+python3.15 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 # Paste the output as FEED_SECRET_KEY in .env
 
 # Start everything with hot reload
@@ -104,10 +104,10 @@ Live feeds (enabled by default, fire once on startup then hourly) will grow CVE 
 
 ```bash
 # Backend syntax check
-cd backend && python3.13 -m py_compile app/**/*.py
+cd backend && python3.15 -m py_compile app/**/*.py
 
 # Backend with auto-reload (outside Docker)
-cd backend && python3.13 -m venv .venv && source .venv/bin/activate
+cd backend && python3.15 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt && uvicorn app.main:app --reload
 
 # Frontend lint
@@ -186,3 +186,226 @@ CSS classes: `.cyber-card`, `.scanlines`, `.glow-accent`, `.glow-danger`. Light 
 ## License
 
 MIT
+
+### AbuseIPDB feed
+
+In Settings → Feeds, select AbuseIPDB, enter
+`https://api.abuseipdb.com/api/v2/blacklist` and supply an AbuseIPDB API key.
+Set a private Fernet key in `FEED_SECRET_KEY` before saving credentials.
+Each run requests up to 500 IPs with an abuse confidence score of at least 90.
+The connector uses the last report time for last seen and preserves existing
+records from other sources. Entries remain after leaving the provider list.
+Treat them as historical leads and check freshness before acting.
+
+The scheduler checks enabled feeds on startup and at the global
+`INGEST_INTERVAL_HOURS` interval. Each feed is eligible after its own polling
+interval has elapsed since the last successful import or cached attempt.
+Redis retains attempts until the next eligible time. Manual refresh bypasses
+this timing check.
+
+### ThreatFox and URLhaus
+
+Use the same abuse.ch Auth-Key in each feed's token field. Keep the key out of URLs.
+
+| Feed type | URL | Coverage per run |
+|---|---|---|
+| ThreatFox | `https://threatfox-api.abuse.ch/api/v1/` | Previous day of indicators, including IP and port pairs |
+| URLhaus API | `https://urlhaus-api.abuse.ch/v1/urls/recent/` | Recent URLs |
+| URLhaus API | `https://urlhaus-api.abuse.ch/v1/payloads/recent/` | Recent payload hashes |
+
+These are recent snapshots. Extended downtime may leave gaps. The connectors
+preserve existing attribution when another feed already owns an indicator.
+
+### CVE prioritisation
+
+FIRST EPSS and OSV use public data without API keys. New installs seed both
+feeds. Existing installations can add them in Settings → Feeds.
+
+| Type | URL |
+|---|---|
+| FIRST EPSS | `https://epss.cyentia.com/epss_scores-current.csv.gz` |
+| OSV | `https://api.osv.dev/v1/vulns` |
+
+EPSS scores local CVEs from the daily snapshot. The displayed date identifies
+the snapshot. OSV checks up to 100 CVEs per run, prioritising unchecked KEV
+entries and high EPSS scores. Checks older than a week become eligible again.
+Use **Look up now** on a pending CVE for an immediate check. Only public CVE
+and linked advisory IDs go to OSV. Package lists remain local.
+
+Add one package per line in Organisation. Use an ecosystem prefix such as
+`PyPI:requests` to disambiguate names. CVEs → Profile matches shows exact
+case-insensitive matches among checked advisories. Review versions on OSV.
+Missing package metadata or an incomplete lookup queue can hide relevant CVEs.
+
+### PostgreSQL 19 upgrade
+
+Compose uses a new `pgdata19` volume mounted at `/var/lib/postgresql`.
+For existing PostgreSQL 16 installations, stop application writers, take a
+custom-format pg_dump from the old database, start only the new database and
+restore with pg_restore before launching the application. Verify table counts
+and retain the original volume and the matching FEED_SECRET_KEY for rollback.
+Never mount a PostgreSQL 16 data directory directly in PostgreSQL 19.
+
+### Organisation dashboard
+
+The Organisation tab shows all-time totals and a 30-day article chart in UTC.
+A topic counts once per article. The brief shows the latest matching stories.
+The news profile filter ranks product mentions (+60) and topic mentions (+40).
+CVE priority combines exact OSV packages (+50) or a product mention (+30)
+with KEV (+30) and EPSS at least 50% (+20). These are experimental triage
+weights. A mention alone does not establish that a deployed version is vulnerable.
+Edit aliases under Organisation using one label per line followed by alternatives
+separated by vertical bars. The Global tab retains the original overview.
+
+### SIEM query API
+
+The local application API at http://localhost:8000/docs includes unauthenticated
+management operations. Keep this service local. The separate SIEM application
+at http://127.0.0.1:8001/docs exposes two read-only operations and no ingestion,
+configuration or feed routes. Its OpenAPI schema is at /openapi.json.
+The data endpoints require an Authorization bearer token.
+
+Create a key once on new installations. This command will refuse to overwrite
+an existing file.
+
+```sh
+(umask 077; set -C; printf 'LOOKOUT_SIEM_KEY=%s\n' "$(openssl rand -hex 32)" > .siem.env)
+docker compose up -d --build siem
+```
+
+Run from the project root. Use the key value alone in Swagger's Authorize box.
+The examples pass the header via standard input to keep it out of curl arguments.
+
+```sh
+. ./.siem.env
+printf 'Authorization: Bearer %s\n' "$LOOKOUT_SIEM_KEY" |
+  curl -fsS -H @- http://127.0.0.1:8001/api/v1/cves/CVE-2021-44228
+
+printf 'Authorization: Bearer %s\n' "$LOOKOUT_SIEM_KEY" |
+  curl -fsS -H @- -H 'Content-Type: application/json' \
+    -d '{"type":"domain","values":["example.org"],"min_confidence":70}' \
+    http://127.0.0.1:8001/api/v1/iocs/lookup
+unset LOOKOUT_SIEM_KEY
+```
+
+Submit 1–100 exact strings per request of a single type (ip, ip:port, domain,
+url, hash-md5, hash-sha1 or hash-sha256). Matching is case sensitive. A zero
+count only means no local record met the criteria. Retain source, confidence
+and observation timestamps when interpreting hits.
+
+For a remote collector, expose only the SIEM service through an internal HTTPS
+gateway with access restrictions. Use a separate company credential from the
+organisation's secret store. Recreate the SIEM service after rotating the key.
+Both applications use the same database login in the default configuration. SIEM queries
+set their database transaction to read-only. Provision a dedicated restricted
+database role before production deployment.
+
+### Live geography
+
+The dashboard refreshes every five minutes. Choose a country to inspect up
+to 20 recent records. The colour scale is logarithmic and relative to the
+largest country count in the current view. Dot locations are country centroids.
+
+- Eligible IP locations count unique global IPs among active and aging IP and
+  IP:port indicators. Even the all-dates view excludes expired and suppressed
+  records. Location describes address infrastructure, not actor nationality.
+- Actor origins use recorded attribution. Time filters use last seen, falling
+  back to first seen. Undated records appear only in the all-dates view.
+- Campaign targets count each campaign once per recorded country. The active
+  layer also requires active status. Time filters check the campaign date
+  range. These targets do not establish actual victimisation.
+
+Unknown locations are counted separately. The views include any seed records
+in the database. The API is `GET /api/v1/dashboard/heatmap` with `layer` set to
+`actors`, `targets`, `active` or `infrastructure` and `days` set to 0, 1, 7 or 30.
+
+#### Country database installation and refresh
+
+[IP Geolocation by DB-IP](https://db-ip.com) uses the
+[IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite) MMDB
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The database is local and excluded from Git. For a new deployment, download
+the current monthly MMDB archive, decompress it into `geoip/country.mmdb`
+and retain attribution. Compose mounts this directory read-only. For example,
+run these commands in Bash from the repository root.
+
+```bash
+set -eo pipefail
+mkdir -p geoip
+month=$(date -u +%Y-%m)
+curl -fsSL "https://download.db-ip.com/free/dbip-country-lite-${month}.mmdb.gz" |
+  gzip -dc > geoip/next.mmdb
+docker compose run --rm --no-deps backend python -c 'import maxminddb; print(maxminddb.open_database("/geoip/next.mmdb").metadata().database_type)'
+mv geoip/next.mmdb geoip/country.mmdb
+```
+
+No IPs are sent to a geolocation provider. The other layers work without the
+file. Smaller territories may only be accessible via the country selector.
+
+### Indicator lifecycle and SIEM eligibility
+
+The IOCs page retains historical records. The default lifetimes are 30 days for
+IP addresses, IP:port and URLs, 90 days for domains and 365 days for hashes.
+The clock uses last seen, first seen or creation time, in that order. Some
+connectors use import time as a sighting. Aging starts at 75% of lifetime.
+Adjusted confidence falls linearly from the source score toward half the source
+score during the lifetime and becomes zero on expiry. These are heuristics.
+
+Select a status to review an indicator. Allowlisting, false-positive decisions
+and retirement persist across imports. Restore automatic expiry to undo a
+decision. Review history records the decision, timestamp and reason. The
+local app has no user identity for reviewer attribution. New provider records
+retain first and last collection times and most recent submitted confidence.
+Original attribution survives conflicts. Historical sources overwritten before
+this feature cannot be reconstructed. Multiple sources may share upstream data.
+
+The SIEM lookup uses adjusted confidence and returns active and aging matches
+by default. For historical research add `"include_expired": true` and leave
+`min_confidence` at zero. Manually suppressed records remain excluded. The
+`confidence` field is the source score and `effective_confidence` is adjusted.
+
+### Knowledge graph
+
+Search a name, alias, exact IOC, CVE or package. Choose a node to inspect
+the underlying evidence, then focus on just its neighbours or expand up to
+ten additional nodes. Filter by node category, relationship or evidence date.
+Export JSON contains only visible nodes and links. Treat exports as sensitive.
+The default graph samples relationships and each query returns at most 100
+links. Focus narrows a partial view. An article mention is an extraction,
+not a finding that an actor exploited a vulnerability. Confidence is unscored
+unless a stored relationship supplies it. Dates can reflect record creation
+or OSV lookup time when a direct observation is unavailable.
+
+For integration tests against an initialised test database, run
+`docker compose run --rm --no-deps -e LOOKOUT_DB_TESTS=1 backend python -m unittest discover -s tests -v`.
+Database tests use transactions that roll back.
+
+### Actor, campaign and malware profiles
+
+The Enterprise ATT&CK feed imports malware families, supported platforms,
+source references, techniques and explicit group-to-malware relationships.
+Actor and malware pages link to each other and to a focused knowledge graph.
+Use the search box for names, aliases or ATT&CK IDs. The catalogue prefers a
+MITRE record over a seed record of the same name, retaining older links.
+
+The CyberMonitor campaign feed enriches matching archive entries with source
+folders and report titles. When an archive provides supported STIX JSON,
+Lookout extracts referenced techniques and simple indicator patterns. Historical
+observables stay in the evidence record and do not refresh live SIEM entries.
+An archive date denotes publication. Activity is unknown without further
+evidence. The SneakyChef attribution, government sector and SugarGh0st link
+come from a curated [Cisco Talos report](https://blog.talosintelligence.com/sneakychef-sugargh0st-rat/).
+Other title matches are unverified leads.
+
+The application endpoint `GET /api/v1/evidence/{kind}/{uid}` accepts actor,
+campaign or malware and a local UUID. Local evidence includes up to 100 IOC
+examples and 15 recent article mentions. Tag matches, keyword-based sector
+mentions and profile matches are leads only. MITRE techniques describe reported
+behaviour and do not establish detection coverage. The UI labels source record
+dates separately from actor sightings. Legacy actor first_seen and last_seen
+fields may still contain ATT&CK record timestamps.
+
+For an existing database, start the backend to create the evidence table or
+apply migration 0005 on an Alembic-managed instance. Run the MITRE ATT&CK
+Enterprise and CyberMonitor campaign feeds from Settings to populate the
+profiles. These imports require no model credentials.

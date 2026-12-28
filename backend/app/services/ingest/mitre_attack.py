@@ -1,4 +1,5 @@
 """Ingests APT groups (intrusion-sets) from MITRE ATT&CK Enterprise STIX bundle."""
+
 import logging
 import re
 from datetime import datetime
@@ -8,6 +9,7 @@ from sqlalchemy import select
 
 from app.db.session import AsyncSessionLocal
 from app.models import Actor
+from app.services.ingest.attack_evidence import import_attack_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +49,8 @@ async def run_mitre_attack_ingest(url: str) -> dict:
         bundle = resp.json()
 
     groups = [
-        obj for obj in bundle.get("objects", [])
+        obj
+        for obj in bundle.get("objects", [])
         if obj.get("type") == "intrusion-set"
         and not obj.get("revoked", False)
         and not obj.get("x_mitre_deprecated", False)
@@ -69,9 +72,7 @@ async def run_mitre_attack_ingest(url: str) -> dict:
                 continue
 
             description = group.get("description", "") or ""
-            aliases = [
-                a for a in (group.get("aliases") or []) if a != name
-            ]
+            aliases = [a for a in (group.get("aliases") or []) if a != name]
             origin_country = _guess_country(description)
 
             first_seen = _parse_stix_date(group.get("created"))
@@ -87,29 +88,35 @@ async def run_mitre_attack_ingest(url: str) -> dict:
             if existing:
                 existing.name = name
                 existing.aliases = aliases
-                existing.description = description[:2000]
+                existing.description = description
                 existing.origin_country = origin_country
                 existing.source = "mitre_attack"
                 if mitre_id:
                     existing.mitre_group_id = mitre_id
                 if not existing.first_seen and first_seen:
                     existing.first_seen = first_seen
-                if last_seen and (not existing.last_seen or last_seen > existing.last_seen):
+                if last_seen and (
+                    not existing.last_seen or last_seen > existing.last_seen
+                ):
                     existing.last_seen = last_seen
             else:
-                db.add(Actor(
-                    name=name,
-                    aliases=aliases,
-                    description=description[:2000],
-                    origin_country=origin_country,
-                    mitre_group_id=mitre_id,
-                    source="mitre_attack",
-                    first_seen=first_seen,
-                    last_seen=last_seen,
-                ))
+                db.add(
+                    Actor(
+                        name=name,
+                        aliases=aliases,
+                        description=description,
+                        origin_country=origin_country,
+                        mitre_group_id=mitre_id,
+                        source="mitre_attack",
+                        first_seen=first_seen,
+                        last_seen=last_seen,
+                    )
+                )
             upserted += 1
 
+        await db.flush()
+        families = await import_attack_evidence(db, bundle)
         await db.commit()
 
     logger.info("MITRE ATT&CK ingest complete: %d groups upserted", upserted)
-    return {"upserted": upserted}
+    return {"upserted": upserted, "families": families}

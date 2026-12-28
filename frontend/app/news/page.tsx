@@ -1,18 +1,26 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useNews } from "@/lib/hooks/useQuery";
 import { Newspaper, Search, ExternalLink } from "lucide-react";
 import { cn, relativeTime, truncate } from "@/lib/utils";
 
 export default function NewsPage() {
+  return <Suspense><Results /></Suspense>;
+}
+
+function Results() {
+  const paramsFromUrl = useSearchParams();
   const [q, setQ] = useState("");
+  const [relevant, setRelevant] = useState(paramsFromUrl.get("profile") === "1");
   const [page, setPage] = useState(0);
   const limit = 20;
 
   const { data, isLoading } = useNews({
     limit,
     skip: page * limit,
+    ...(relevant ? { relevant: "true" } : {}),
     ...(q ? { q } : {}),
   });
 
@@ -20,8 +28,9 @@ export default function NewsPage() {
     <div className="p-6 max-w-4xl mx-auto">
       <div className="flex items-center gap-3 mb-6">
         <Newspaper className="w-5 h-5 text-cyan-400" aria-hidden="true" />
-        <h1 className="text-xl font-bold text-slate-100">Intelligence Feed</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-100">Intelligence Feed</h1>
         <span className="ml-2 text-sm text-slate-500">{data?.total ?? "…"} articles</span>
+        <button className="ml-auto border border-slate-600 rounded-lg px-3 py-2 text-xs aria-pressed:text-cyan-400" aria-pressed={relevant} onClick={() => {setRelevant(!relevant); setPage(0);}}>Profile matches</button>
       </div>
 
       <div className="relative mb-6">
@@ -31,7 +40,7 @@ export default function NewsPage() {
           placeholder="Search articles…"
           value={q}
           onChange={(e) => { setQ(e.target.value); setPage(0); }}
-          className="w-full bg-[#111827] border border-[#1e293b] rounded-lg pl-9 pr-4 py-2.5 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 transition-colors"
+          className="w-full bg-paper border border-line rounded-lg pl-9 pr-4 py-2.5 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 transition-colors"
           aria-label="Search news articles"
         />
       </div>
@@ -66,6 +75,7 @@ export default function NewsPage() {
               </a>
             </div>
 
+            {article.priority && <p className="text-xs text-cyan-500 my-2">Priority {article.priority} · {[...article.matches, ...article.topics].join(" · ")}</p>}
             {article.summary && (
               <p className="text-xs text-slate-500 leading-relaxed mb-3">
                 {truncate(article.summary, 300)}
@@ -106,11 +116,11 @@ export default function NewsPage() {
           </p>
           <div className="flex gap-2">
             <button onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0}
-              className="px-3 py-1.5 text-xs rounded border border-[#1e293b] text-slate-400 disabled:opacity-30 hover:border-slate-600 transition-colors cursor-pointer disabled:cursor-not-allowed">
+              className="px-3 py-1.5 text-xs rounded border border-line text-slate-400 disabled:opacity-30 hover:border-slate-600 transition-colors cursor-pointer disabled:cursor-not-allowed">
               Previous
             </button>
             <button onClick={() => setPage((p) => p + 1)} disabled={(page + 1) * limit >= data.total}
-              className="px-3 py-1.5 text-xs rounded border border-[#1e293b] text-slate-400 disabled:opacity-30 hover:border-slate-600 transition-colors cursor-pointer disabled:cursor-not-allowed">
+              className="px-3 py-1.5 text-xs rounded border border-line text-slate-400 disabled:opacity-30 hover:border-slate-600 transition-colors cursor-pointer disabled:cursor-not-allowed">
               Next
             </button>
           </div>

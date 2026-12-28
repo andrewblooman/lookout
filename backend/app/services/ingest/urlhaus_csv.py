@@ -5,10 +5,9 @@ import logging
 from datetime import datetime, timezone
 
 import httpx
-from sqlalchemy.dialects.postgresql import insert
+from app.services.lifecycle import store_indicators
 
 from app.db.session import AsyncSessionLocal
-from app.models import IOC
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +23,7 @@ async def run_urlhaus_csv_ingest(url: str) -> dict:
     now = datetime.now(timezone.utc)
 
     async with AsyncSessionLocal() as db:
+        batch = []
         reader = csv.reader(
             line for line in io.StringIO(text) if not line.startswith("#")
         )
@@ -47,30 +47,21 @@ async def run_urlhaus_csv_ingest(url: str) -> dict:
             confidence = 80 if url_status.strip() == "online" else 60
             tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
 
-            stmt = (
-                insert(IOC)
-                .values(
-                    type="url",
-                    value=ioc_url,
-                    source="urlhaus",
-                    confidence=confidence,
-                    first_seen=first_seen,
-                    last_seen=now,
-                    tags=tags,
-                )
-                .on_conflict_do_update(
-                    constraint="uq_ioc_type_value",
-                    set_=dict(
-                        last_seen=now,
-                        confidence=confidence,
-                        tags=tags,
-                        source="urlhaus",
-                    ),
-                )
-            )
-            await db.execute(stmt)
+            batch.append(dict(
+                type="url",
+                value=ioc_url,
+                source="urlhaus",
+                confidence=confidence,
+                first_seen=first_seen,
+                last_seen=now,
+                tags=tags,
+            ))
+            if len(batch) >= 500:
+                await store_indicators(db, batch)
+                batch.clear()
             upserted += 1
 
+        await store_indicators(db, batch)
         await db.commit()
 
     logger.info("URLhaus CSV ingest complete: %d IOCs upserted", upserted)

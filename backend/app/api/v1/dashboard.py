@@ -1,3 +1,5 @@
+from typing import Literal
+from app.services.geography import heatmap
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
@@ -9,19 +11,6 @@ from app.services.trending import compute_trending
 from app.schemas.trending import TrendingAttack
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
-
-_HEATMAP_DATA = [
-    {"country": "RU", "lat": 55.7558, "lon": 37.6176, "count": 142, "label": "Russia"},
-    {"country": "CN", "lat": 39.9042, "lon": 116.4074, "count": 98, "label": "China"},
-    {"country": "KP", "lat": 39.0392, "lon": 125.7625, "count": 45, "label": "North Korea"},
-    {"country": "IR", "lat": 35.6892, "lon": 51.3890, "count": 38, "label": "Iran"},
-    {"country": "US", "lat": 38.9072, "lon": -77.0369, "count": 28, "label": "United States"},
-    {"country": "DE", "lat": 52.5200, "lon": 13.4050, "count": 22, "label": "Germany"},
-    {"country": "BR", "lat": -15.7801, "lon": -47.9292, "count": 18, "label": "Brazil"},
-    {"country": "IN", "lat": 28.6139, "lon": 77.2090, "count": 15, "label": "India"},
-    {"country": "NG", "lat": 9.0765, "lon": 7.3986, "count": 12, "label": "Nigeria"},
-    {"country": "RO", "lat": 44.4268, "lon": 26.1025, "count": 10, "label": "Romania"},
-]
 
 
 @router.get("/summary")
@@ -51,8 +40,12 @@ async def get_summary(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/heatmap")
-async def get_heatmap():
-    return {"points": _HEATMAP_DATA}
+async def get_heatmap(
+    layer: Literal["actors", "targets", "active", "infrastructure"] = "actors",
+    days: Literal["0", "1", "7", "30"] = "0",
+    db: AsyncSession = Depends(get_db),
+):
+    return await heatmap(db, layer, int(days))
 
 
 @router.get("/trending", response_model=list[TrendingAttack])

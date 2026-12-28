@@ -1,5 +1,7 @@
 "use client";
 
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useCVEDetail } from "@/lib/hooks/useQuery";
@@ -45,6 +47,11 @@ const METRIC_ICON: Record<string, React.ReactNode> = {
 export default function CVEDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { data: cve, isLoading } = useCVEDetail(id);
+  const cache = useQueryClient();
+  const lookup = useMutation({
+    mutationFn: () => api.post(`/api/v1/cves/${id}/osv`),
+    onSuccess: () => cache.invalidateQueries({ queryKey: ["cves"] }),
+  });
 
   if (isLoading) {
     return (
@@ -117,7 +124,7 @@ export default function CVEDetailPage() {
                 ].filter((m) => m.value).map((metric) => (
                   <div
                     key={metric.label}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#0a0f1e] border border-[#1e293b] text-xs"
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-canvas border border-line text-xs"
                   >
                     {metric.label === "Attack Vector" && METRIC_ICON[metric.value!] ? (
                       <span className="text-cyan-500">{METRIC_ICON[metric.value!]}</span>
@@ -148,6 +155,21 @@ export default function CVEDetailPage() {
             </p>
           </div>
 
+          <section className="cyber-card p-5 space-y-3 text-sm">
+            <h2 className="font-semibold">Exploitation and package evidence</h2>
+            <p>FIRST EPSS · {cve.context?.epss == null ? "Unscored" :
+              `${(100 * cve.context.epss).toFixed(2)}% over 30 days · percentile ${((cve.context.percentile ?? 0) * 100).toFixed(1)} · ${cve.context.score_date}`}</p>
+            <p>Exposure · {cve.exposure}</p>
+            {cve.priority && <p>Priority {cve.priority} · {Object.entries(cve.reasons).map(([label, points]) => label + " +" + points).join(" · ")}</p>}
+            {cve.matches.length > 0 && <p className="text-cyan-400">Profile matches · {cve.matches.join(", ")}. Verify installed versions.</p>}
+            <p>{!cve.context?.osv_checked ? "OSV lookup pending" :
+              `OSV checked ${cve.context.osv_checked.slice(0, 10)} · ${cve.context.osv_found ? "Advisory found" : "No active CVE record"}`}</p>
+            <ul className="break-all text-slate-400">{cve.context?.packages?.map(pkg => <li key={pkg}>{pkg}</li>)}</ul>
+            {!cve.context?.osv_checked && <button className="mr-4 text-cyan-400" disabled={lookup.isPending} onClick={() => lookup.mutate()}>{lookup.isPending ? "Checking…" : "Look up now"}</button>}
+            {lookup.isError && <p role="alert">OSV lookup failed. Try again later.</p>}
+            <a className="inline-block text-cyan-400" href={`https://osv.dev/vulnerability/${encodeURIComponent(cve.cve_id)}`} target="_blank" rel="noreferrer">Check versions on OSV ↗</a>
+          </section>
+
           {/* Affected products */}
           {cve.affected_products.length > 0 && (
             <div className="cyber-card p-5 space-y-3">
@@ -159,7 +181,7 @@ export default function CVEDetailPage() {
                 {cve.affected_products.map((product) => (
                   <span
                     key={product}
-                    className="text-xs px-2.5 py-1 rounded bg-[#0a0f1e] border border-[#1e293b] text-slate-300 font-mono"
+                    className="text-xs px-2.5 py-1 rounded bg-canvas border border-line text-slate-300 font-mono"
                   >
                     {product}
                   </span>
@@ -181,7 +203,7 @@ export default function CVEDetailPage() {
                   { label: "Integrity", value: cvss.integrity },
                   { label: "Availability", value: cvss.availability },
                 ].filter((m) => m.value).map((metric) => (
-                  <div key={metric.label} className="p-3 rounded bg-[#0a0f1e] border border-[#1e293b] text-center">
+                  <div key={metric.label} className="p-3 rounded bg-canvas border border-line text-center">
                     <div className={cn(
                       "text-sm font-bold",
                       metric.value === "High" ? "text-red-400" :

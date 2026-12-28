@@ -27,8 +27,8 @@ function ReportDetailDrawer({ report, onClose }: { report: Report; onClose: () =
   return (
     <div className="fixed inset-0 z-50 flex justify-end" aria-modal="true" role="dialog" aria-label={`${report.title} details`}>
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} aria-hidden="true" />
-      <div className="relative w-full max-w-lg bg-[#0f172a] border-l border-[#1e293b] flex flex-col overflow-auto">
-        <div className="flex items-start gap-3 px-6 py-5 border-b border-[#1e293b]">
+      <div className="relative w-full max-w-lg bg-paper border-l border-line flex flex-col overflow-auto">
+        <div className="flex items-start gap-3 px-6 py-5 border-b border-line">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 mb-1">
               <span className={cn("text-xs px-2 py-0.5 rounded border font-mono font-bold", tlp.badge)}>
@@ -107,8 +107,8 @@ function CreateReportModal({ onClose }: { onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" aria-modal="true" role="dialog">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} aria-hidden="true" />
-      <div className="relative w-full max-w-md bg-[#0f172a] border border-[#1e293b] rounded-xl shadow-2xl">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#1e293b]">
+      <div className="relative w-full max-w-md bg-paper border border-line rounded-xl shadow-2xl">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-line">
           <h2 className="text-base font-semibold text-slate-100">New Report</h2>
           <button onClick={onClose} className="p-1.5 rounded hover:bg-white/10 cursor-pointer" aria-label="Close">
             <X className="w-4 h-4 text-slate-400" />
@@ -122,7 +122,7 @@ function CreateReportModal({ onClose }: { onClose: () => void }) {
               required
               value={form.title}
               onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
-              className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors"
+              className="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors"
               placeholder="Report title…"
             />
           </div>
@@ -133,7 +133,7 @@ function CreateReportModal({ onClose }: { onClose: () => void }) {
               rows={3}
               value={form.description ?? ""}
               onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-              className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors resize-none"
+              className="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors resize-none"
               placeholder="Intelligence summary…"
             />
           </div>
@@ -144,7 +144,7 @@ function CreateReportModal({ onClose }: { onClose: () => void }) {
               <select
                 value={form.status ?? "draft"}
                 onChange={(e) => setForm((f) => ({ ...f, status: e.target.value }))}
-                className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors"
+                className="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors"
               >
                 <option value="draft">Draft</option>
                 <option value="published">Published</option>
@@ -155,7 +155,7 @@ function CreateReportModal({ onClose }: { onClose: () => void }) {
               <select
                 value={form.tlp_level ?? "white"}
                 onChange={(e) => setForm((f) => ({ ...f, tlp_level: e.target.value }))}
-                className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors"
+                className="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors"
               >
                 <option value="white">WHITE</option>
                 <option value="green">GREEN</option>
@@ -170,7 +170,7 @@ function CreateReportModal({ onClose }: { onClose: () => void }) {
             <input
               value={form.author ?? ""}
               onChange={(e) => setForm((f) => ({ ...f, author: e.target.value }))}
-              className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors"
+              className="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors"
               placeholder="Analyst name…"
             />
           </div>
@@ -179,7 +179,7 @@ function CreateReportModal({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 px-4 py-2 rounded-lg border border-[#1e293b] text-sm text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors cursor-pointer"
+              className="flex-1 px-4 py-2 rounded-lg border border-line text-sm text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors cursor-pointer"
             >
               Cancel
             </button>
@@ -215,8 +215,8 @@ function EditReportModal({ report, onClose }: { report: Report; onClose: () => v
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" aria-modal="true" role="dialog">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} aria-hidden="true" />
-      <div className="relative w-full max-w-md bg-[#0f172a] border border-[#1e293b] rounded-xl shadow-2xl">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#1e293b]">
+      <div className="relative w-full max-w-md bg-paper border border-line rounded-xl shadow-2xl">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-line">
           <h2 className="text-base font-semibold text-slate-100">Edit Report</h2>
           <button onClick={onClose} className="p-1.5 rounded hover:bg-white/10 cursor-pointer" aria-label="Close">
             <X className="w-4 h-4 text-slate-400" />
@@ -229,7 +229,7 @@ function EditReportModal({ report, onClose }: { report: Report; onClose: () => v
               required
               value={form.title}
               onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
-              className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors"
+              className="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors"
             />
           </div>
           <div>
@@ -238,7 +238,7 @@ function EditReportModal({ report, onClose }: { report: Report; onClose: () => v
               rows={3}
               value={form.description}
               onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-              className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors resize-none"
+              className="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors resize-none"
             />
           </div>
           <div className="grid grid-cols-2 gap-4">
@@ -247,7 +247,7 @@ function EditReportModal({ report, onClose }: { report: Report; onClose: () => v
               <select
                 value={form.status}
                 onChange={(e) => setForm((f) => ({ ...f, status: e.target.value }))}
-                className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors"
+                className="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors"
               >
                 <option value="draft">Draft</option>
                 <option value="published">Published</option>
@@ -258,7 +258,7 @@ function EditReportModal({ report, onClose }: { report: Report; onClose: () => v
               <select
                 value={form.tlp_level}
                 onChange={(e) => setForm((f) => ({ ...f, tlp_level: e.target.value }))}
-                className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors"
+                className="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors"
               >
                 <option value="white">WHITE</option>
                 <option value="green">GREEN</option>
@@ -272,14 +272,14 @@ function EditReportModal({ report, onClose }: { report: Report; onClose: () => v
             <input
               value={form.author}
               onChange={(e) => setForm((f) => ({ ...f, author: e.target.value }))}
-              className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors"
+              className="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors"
             />
           </div>
           <div className="flex gap-3 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 px-4 py-2 rounded-lg border border-[#1e293b] text-sm text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors cursor-pointer"
+              className="flex-1 px-4 py-2 rounded-lg border border-line text-sm text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors cursor-pointer"
             >
               Cancel
             </button>
@@ -309,7 +309,7 @@ export default function ReportsPage() {
     <div className="p-6 max-w-5xl mx-auto">
       <div className="flex items-center gap-3 mb-6">
         <FileText className="w-5 h-5 text-cyan-400" aria-hidden="true" />
-        <h1 className="text-xl font-bold text-slate-100">Intelligence Reports</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-100">Intelligence Reports</h1>
         <span className="ml-2 text-sm text-slate-500">{data?.total ?? "…"} reports</span>
         <button
           onClick={() => setShowCreate(true)}
@@ -327,7 +327,7 @@ export default function ReportsPage() {
           placeholder="Search reports…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          className="w-full bg-[#111827] border border-[#1e293b] rounded-lg pl-9 pr-4 py-2.5 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 transition-colors"
+          className="w-full bg-paper border border-line rounded-lg pl-9 pr-4 py-2.5 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 transition-colors"
         />
       </div>
 

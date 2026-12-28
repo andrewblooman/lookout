@@ -25,7 +25,14 @@ async def list_actors(
     if motivation:
         query = query.where(Actor.motivation == motivation)
     if q:
-        query = query.where(or_(Actor.name.ilike(f"%{q}%"), Actor.description.ilike(f"%{q}%")))
+        query = query.where(
+            or_(
+                Actor.mitre_group_id == q.upper(),
+                func.array_to_string(Actor.aliases, " ").icontains(q, autoescape=True),
+                Actor.name.ilike(f"%{q}%"),
+                Actor.description.ilike(f"%{q}%"),
+            )
+        )
 
     total = await db.scalar(select(func.count()).select_from(query.subquery()))
     result = await db.execute(query.offset(skip).limit(limit).order_by(Actor.name))

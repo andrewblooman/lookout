@@ -4,10 +4,10 @@ import re
 
 import httpx
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
+from app.services.lifecycle import store_indicators
 
 from app.db.session import AsyncSessionLocal
-from app.models import Actor, IOC
+from app.models import Actor
 from app.services.ioc_types import normalize_ioc_type
 
 logger = logging.getLogger(__name__)
@@ -48,6 +48,7 @@ async def run_stix_generic_ingest(url: str, source_name: str = "stix", token: st
     iocs_upserted = 0
 
     async with AsyncSessionLocal() as db:
+        batch = []
         for obj in objects:
             obj_type = obj.get("type", "")
 
@@ -90,23 +91,19 @@ async def run_stix_generic_ingest(url: str, source_name: str = "stix", token: st
                     continue
                 labels = obj.get("labels") or []
                 for ioc_type, value in _parse_stix_pattern(pattern):
-                    stmt = (
-                        insert(IOC)
-                        .values(
-                            type=normalize_ioc_type(ioc_type),
-                            value=value,
-                            source=source_name,
-                            confidence=75,
-                            tags=labels[:10],
-                        )
-                        .on_conflict_do_update(
-                            constraint="uq_ioc_type_value",
-                            set_=dict(source=source_name, tags=labels[:10]),
-                        )
-                    )
-                    await db.execute(stmt)
+                    batch.append(dict(
+                        type=normalize_ioc_type(ioc_type),
+                        value=value,
+                        source=source_name,
+                        confidence=75,
+                        tags=labels[:10],
+                    ))
+                    if len(batch) >= 500:
+                        await store_indicators(db, batch)
+                        batch.clear()
                     iocs_upserted += 1
 
+        await store_indicators(db, batch)
         await db.commit()
 
     logger.info(

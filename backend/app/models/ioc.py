@@ -20,3 +20,21 @@ class IOC(Base):
     source: Mapped[str | None] = mapped_column(String, nullable=True)
     tags: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class IOCSource(Base):
+    __tablename__ = "ioc_sources"
+    ioc_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("iocs.id", ondelete="CASCADE"), primary_key=True)
+    provider: Mapped[str] = mapped_column(primary_key=True)
+    first_recorded: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_recorded: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    confidence: Mapped[int]
+
+
+class IOCReview(Base):
+    __tablename__ = "ioc_reviews"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ioc_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("iocs.id", ondelete="CASCADE"), index=True)
+    decision: Mapped[str]
+    reason: Mapped[str]
+    recorded: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

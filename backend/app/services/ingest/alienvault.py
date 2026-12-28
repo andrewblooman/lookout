@@ -9,10 +9,9 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import httpx
-from sqlalchemy.dialects.postgresql import insert
+from app.services.lifecycle import store_indicators
 
 from app.db.session import AsyncSessionLocal
-from app.models import IOC
 from app.services.ioc_types import normalize_ioc_type
 
 logger = logging.getLogger(__name__)
@@ -59,6 +58,8 @@ async def run_alienvault_ingest(url: str, token: str | None = None, since: datet
 
     async with httpx.AsyncClient(timeout=60) as client:
         while next_url:
+            if httpx.URL(next_url).copy_with(query=None) != httpx.URL("https://otx.alienvault.com" + _API_PATH):
+                raise ValueError("Unexpected OTX endpoint")
             logger.info("AlienVault OTX: fetching page %d", page)
             for attempt in range(3):
                 resp = await client.get(next_url, headers=headers)
@@ -74,6 +75,7 @@ async def run_alienvault_ingest(url: str, token: str | None = None, since: datet
             next_url = data.get("next")
 
             async with AsyncSessionLocal() as db:
+                batch = []
                 for pulse in pulses:
                     pulse_tags = pulse.get("tags", [])
                     for indicator in pulse.get("indicators", []):
@@ -85,24 +87,20 @@ async def run_alienvault_ingest(url: str, token: str | None = None, since: datet
                         if not value:
                             continue
 
-                        stmt = (
-                            insert(IOC)
-                            .values(
-                                type=normalize_ioc_type(ioc_type),
-                                value=value,
-                                source="alienvault_otx",
-                                confidence=75,
-                                last_seen=now,
-                                tags=pulse_tags[:10],
-                            )
-                            .on_conflict_do_update(
-                                constraint="uq_ioc_type_value",
-                                set_=dict(last_seen=now, source="alienvault_otx"),
-                            )
-                        )
-                        await db.execute(stmt)
+                        batch.append(dict(
+                            type=normalize_ioc_type(ioc_type),
+                            value=value,
+                            source="alienvault_otx",
+                            confidence=75,
+                            last_seen=now,
+                            tags=pulse_tags[:10],
+                        ))
+                        if len(batch) >= 500:
+                            await store_indicators(db, batch)
+                            batch.clear()
                         upserted += 1
 
+                await store_indicators(db, batch)
                 await db.commit()
 
             page += 1
