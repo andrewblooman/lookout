@@ -132,20 +132,21 @@ async def import_attack_evidence(db, bundle):
             entity_id=entity.id, kind=kind
         )
         evidence.external_id = external(obj)
-        # Keep what Malpedia added, which this feed does not publish.
+        # Keep what other providers added. Their rows name a source; ATT&CK rows do not.
         before = evidence.details or {}
-        added = {field: [row for row in before.get(field, []) if row.get("source") == "malpedia"]
+        added = {field: [row for row in before.get(field, []) if row.get("source")]
                  for field in ("references", "links")}
         terms = before.get("terms", [])
         if kind == "actor":
             known = {alias.casefold() for alias in entity.aliases or []}
-            entity.aliases = [*(entity.aliases or []), *(t for t in terms if t.casefold() not in known)]
+            entity.aliases = [*(entity.aliases or []), *(t for t in dict.fromkeys(
+                [*terms, *before.get("crowdstrike", {}).get("terms", [])]) if t.casefold() not in known)]
         evidence.details = dict(
             created=obj.get("created"),
             modified=obj.get("modified"),
             platforms=obj.get("x_mitre_platforms", []),
             terms=terms,
-            malpedia_id=before.get("malpedia_id"),
+            **{key: before[key] for key in ("malpedia_id", "crowdstrike") if key in before},
             references=merge_rows(references(obj), added["references"], "url"),
             techniques=sorted(usage[oid].values(), key=lambda row: row["code"]),
             links=merge_rows(sorted(linked[oid].values(), key=lambda row: row["name"]), added["links"], "id"),

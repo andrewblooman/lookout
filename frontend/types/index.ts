@@ -12,6 +12,12 @@ export interface Actor {
   created_at: string;
 }
 
+export interface TopActor extends Actor {
+  mentions: number;
+  article: { title: string; url: string; source_name: string | null; published_at: string } | null;
+  crowdstrike_name: string | null;
+}
+
 export interface Campaign {
   report_title: string | null;
   indicator_count: number | null;

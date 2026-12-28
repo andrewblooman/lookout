@@ -1,5 +1,4 @@
 """Imports actors and their attributed malware families from Malpedia's public API."""
-import asyncio
 import logging
 import uuid
 from collections import defaultdict
@@ -13,6 +12,7 @@ from app.db.session import AsyncSessionLocal
 from app.models import Actor, EntityEvidence, Malware
 from app.services.ingest.attack_evidence import category
 from app.services.ingest.campaign_store import EntityIndex, merge_rows
+from app.services.ingest.fetch import fetch
 from app.services.lifecycle import parse_timestamp
 
 logger = logging.getLogger(__name__)
@@ -64,7 +64,7 @@ def _normalize_motivation(raw: str | list[str] | None) -> str | None:
     return _MOTIVATION_MAP.get(str(raw).lower().strip()) if raw else None
 
 
-def _country(code: str | None) -> str | None:
+def country_name(code: str | None) -> str | None:
     code = (code or "").strip().upper()
     if not code:
         return None
@@ -81,19 +81,8 @@ def _references(urls):
     ]
 
 
-async def _get(client, url, attempts=4):
-    """Fetch JSON, waiting and retrying when Malpedia is rate limiting or unavailable."""
-    for attempt in range(1, attempts + 1):
-        resp = await client.get(url)
-        if attempt == attempts or (resp.status_code != 429 and resp.status_code < 500):
-            break
-        after = resp.headers.get("Retry-After", "")
-        delay = min(int(after) if after.isdigit() else 10 * 2 ** (attempt - 1), 120)
-        logger.warning("Malpedia returned %d, retrying in %ds (attempt %d/%d)",
-                       resp.status_code, delay, attempt, attempts)
-        await asyncio.sleep(delay)
-    resp.raise_for_status()
-    data = resp.json()
+async def _get(client, url):
+    data = (await fetch(client, url)).json()
     if not isinstance(data, dict) or not data:
         raise ValueError(f"Malpedia returned no records from {url}")
     return data
@@ -143,7 +132,7 @@ async def import_malpedia(db, actors, families, base_url=_BASE):
         published[name] = dict(
             uuid=data.get("uuid"),
             synonyms=[s for s in dict.fromkeys(meta.get("synonyms") or []) if s and s != name],
-            country=_country(meta.get("country")),
+            country=country_name(meta.get("country")),
             motivation=_normalize_motivation(meta.get("cfr-type-of-incident")),
             description=(data.get("description") or "").strip() or None,
             references=_references(meta.get("refs")),
@@ -167,7 +156,10 @@ async def import_malpedia(db, actors, families, base_url=_BASE):
         for field, value in (("origin_country", data["country"]), ("motivation", data["motivation"]),
                              ("description", data["description"])):
             # Fill gaps in other providers' records without replacing their text.
-            if value and (own or not getattr(actor, field)):
+            # ATT&CK publishes no origin, so its records only hold a guess.
+            guess = (field == "origin_country" and actor.source == "mitre_attack"
+                     and not (actor.id in evidence and "crowdstrike" in evidence[actor.id].details))
+            if value and (own or guess or not getattr(actor, field)):
                 setattr(actor, field, value)
         terms[actor.id] = [t for t in [name, *data["synonyms"]] if t.casefold() != actor.name.casefold()]
         known = {a.casefold() for a in actor.aliases or []}

@@ -43,6 +43,7 @@ async def _dispatch_feed(feed):
     from app.services.ingest.alienvault import run_alienvault_ingest
     from app.services.ingest.shodan_feed import run_shodan_ingest
     from app.services.ingest.malpedia import run_malpedia_ingest
+    from app.services.ingest.crowdstrike import run_crowdstrike_ingest
     from app.services.ingest.stix_generic import run_stix_generic_ingest
     from app.services.ingest.apt_campaigns import run_apt_campaigns_ingest
 
@@ -72,6 +73,8 @@ async def _dispatch_feed(feed):
         await run_shodan_ingest(feed.url, token=decrypt_feed_token(feed))
     elif feed.feed_type == "malpedia":
         await run_malpedia_ingest(feed.url, token=decrypt_feed_token(feed))
+    elif feed.feed_type == "crowdstrike":
+        await run_crowdstrike_ingest(feed.url)
     elif feed.feed_type == "wiz_stix":
         await run_stix_generic_ingest(feed.url, source_name="wiz", token=decrypt_feed_token(feed))
     elif feed.feed_type == "apt_campaigns":
@@ -127,8 +130,8 @@ async def run_all_feeds(force=False):
         result = await db.execute(select(Feed).where(Feed.enabled == True))  # noqa: E712
         feeds = result.scalars().all()
 
-    # Malpedia and Wiz match ATT&CK records, so they follow them. Enrichment runs last.
-    feeds.sort(key=lambda f: {"malpedia": 1, "wiz_stix": 2, "first_epss": 3, "osv": 4}.get(f.feed_type, 0))
+    # These match actors against earlier records, so ATT&CK goes first. Enrichment runs last.
+    feeds.sort(key=lambda f: {"malpedia": 1, "crowdstrike": 2, "wiz_stix": 3, "first_epss": 4, "osv": 5}.get(f.feed_type, 0))
     for feed in feeds:
         if not force:
             try:

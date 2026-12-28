@@ -25,7 +25,26 @@ class ActorOut(ActorBase):
     created_at: datetime
 
 
+class ActorArticle(BaseModel):
+    title: str
+    url: str
+    source_name: str | None = None
+    published_at: datetime
+
+
+class TopActor(ActorOut):
+    mentions: int = 0
+    article: ActorArticle | None = None
+    crowdstrike_name: str | None = None
+
+
+class TopActors(BaseModel):
+    days: int
+    items: list[TopActor]
+
+
 class ActorList(BaseModel):
     total: int
     sparse: int = 0  # matching records with only a name or a reference
+    letters: dict[str, int] = {}  # matching records by first letter, "#" for the rest
     items: list[ActorOut]

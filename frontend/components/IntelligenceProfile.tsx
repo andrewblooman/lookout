@@ -175,10 +175,10 @@ export function IntelligenceProfile({
   const title = data?.title || item.name;
   const description = item.description || data?.summary;
   const fields = [
-    ["Source", archive ? "CyberMonitor" : mitre ? "MITRE ATT&CK" : item.source === "wiz" ? "Wiz Cloud Threat Landscape" : item.source === "malpedia" ? "Malpedia" : item.source],
-    ...(item.source !== "malpedia" && refs.some((r) => r.source === "malpedia")
-      ? [["Also described by", "Malpedia"]]
-      : []),
+    ["Source", archive ? "CyberMonitor" : mitre ? "MITRE ATT&CK" : item.source === "wiz" ? "Wiz Cloud Threat Landscape" : item.source === "malpedia" ? "Malpedia" : item.source === "crowdstrike" ? "CrowdStrike" : item.source],
+    ["Also described by", Object.entries({ malpedia: "Malpedia", crowdstrike: "CrowdStrike" })
+      .filter(([key]) => item.source !== key && refs.some((r) => r.source === key))
+      .map(([, name]) => name).join(", ")],
     ...("motivation" in item
       ? [
           ["Motivation", item.motivation],

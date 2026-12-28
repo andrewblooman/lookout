@@ -120,6 +120,13 @@ async def ensure_default_feeds() -> None:
                 enabled=True,
                 poll_interval_hours=168,
             ),
+            Feed(
+                name="CrowdStrike Adversaries",
+                feed_type="crowdstrike",
+                url="https://www.crowdstrike.com/en-us/adversaries/",
+                enabled=True,
+                poll_interval_hours=168,
+            ),
             # --- Deprecated / future feeds (disabled) ---
             Feed(
                 name="Abuse.ch SSL Blacklist",
