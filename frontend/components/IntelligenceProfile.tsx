@@ -22,7 +22,7 @@ const titles = {
   malware: "Malware",
 };
 type Kind = keyof typeof routes;
-type Citation = { title: string; url: string };
+type Citation = { title: string; url: string; source?: string };
 type Evidence = {
   external_id?: string;
   title?: string;
@@ -175,7 +175,10 @@ export function IntelligenceProfile({
   const title = data?.title || item.name;
   const description = item.description || data?.summary;
   const fields = [
-    ["Source", archive ? "CyberMonitor" : mitre ? "MITRE ATT&CK" : item.source === "wiz" ? "Wiz Cloud Threat Landscape" : item.source],
+    ["Source", archive ? "CyberMonitor" : mitre ? "MITRE ATT&CK" : item.source === "wiz" ? "Wiz Cloud Threat Landscape" : item.source === "malpedia" ? "Malpedia" : item.source],
+    ...(item.source !== "malpedia" && refs.some((r) => r.source === "malpedia")
+      ? [["Also described by", "Malpedia"]]
+      : []),
     ...("motivation" in item
       ? [
           ["Motivation", item.motivation],
@@ -332,7 +335,9 @@ export function IntelligenceProfile({
                         "Historical report indicators, kept separate from live feeds. Showing " +
                         indicators.length +
                         ".",
-                      Sources: "References supplied by the source record.",
+                      Sources: kind === "actor"
+                        ? "References from the source records and from campaigns linked to this actor."
+                        : "References supplied by the source record.",
                       News: "Recent mentions by name or alias in locally stored news. Up to 15 results.",
                     }[current]
                   }
@@ -450,8 +455,9 @@ export function IntelligenceProfile({
           )}
           {data && !current && !description && (
             <p className="cyber-card p-5">
-              This source provides a catalogue entry only. No linked evidence is
-              available.
+              {links.length > 0
+                ? "The source publishes no description. See the linked records."
+                : "This source provides a catalogue entry only. No linked evidence is available."}
             </p>
           )}
         </div>

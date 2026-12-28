@@ -122,7 +122,8 @@ def projections(table):
             "edges",
             """entity_id,(item->>'id')::uuid,
             CASE WHEN item->>'kind'='actor' THEN 'attributed_to' ELSE 'uses' END,
-            CASE WHEN kind='actor' THEN 'https://attack.mitre.org/groups/' || external_id || '/'
+            CASE WHEN item->>'source'='malpedia' THEN coalesce(item->>'url','Malpedia')
+                 WHEN kind='actor' THEN 'https://attack.mitre.org/groups/' || external_id || '/'
                  ELSE coalesce(details#>>'{references,0,url}','Campaign record') END,
             CASE WHEN pg_input_is_valid(item->>'date','timestamptz')
                  THEN (item->>'date')::timestamptz END,NULL::integer
@@ -131,9 +132,36 @@ def projections(table):
         )
 
 
+def inserts(table, key):
+    for target, fragment in projections(table):
+        # LATERAL lets the same projection handle arrays and scalar fields.
+        yield target, f"""INSERT INTO graph_{target}
+            SELECT '{table}',r.{key}::text,p.* FROM {table} r
+            CROSS JOIN LATERAL (SELECT {fragment}) p"""
+
+
+def sync_function(table, key):
+    statements = list(inserts(table, key))
+    adds = " ".join(sql.replace(f"FROM {table} r", "FROM (SELECT NEW.*) r") + ";" for _, sql in statements)
+    removes = " ".join(
+        f"DELETE FROM graph_{target} WHERE origin='{table}' AND owner=OLD.{key}::text;"
+        for target in dict.fromkeys(target for target, _ in statements)
+    )
+    return f"""
+        CREATE OR REPLACE FUNCTION graph_sync_{table}() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF TG_OP <> 'INSERT' THEN {removes} END IF;
+            IF TG_OP <> 'DELETE' THEN {adds} END IF;
+            RETURN NULL;
+        END $$"""
+
+
 def install(conn):
     conn.execute(text("SELECT pg_advisory_xact_lock(117211)"))
     if conn.scalar(text("SELECT to_regclass('graph_edges') IS NOT NULL")):
+        # Existing installs keep their index but pick up projection changes.
+        for table, key in KEYS.items():
+            conn.exec_driver_sql(sync_function(table, key))
         return
     for sql in DDL:
         conn.exec_driver_sql(sql)
@@ -147,26 +175,9 @@ def install(conn):
     for table, key in KEYS.items():
         # Block writes between the initial snapshot and trigger creation.
         conn.exec_driver_sql(f"LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE")
-        inserts, deletes = [], []
-        for target, fragment in projections(table):
-            # LATERAL lets the same projection handle arrays and scalar fields.
-            sql = f"""INSERT INTO graph_{target}
-                SELECT '{table}',r.{key}::text,p.* FROM {table} r
-                CROSS JOIN LATERAL (SELECT {fragment}) p"""
+        for _, sql in inserts(table, key):
             conn.exec_driver_sql(sql)
-            inserts.append(
-                sql.replace(f"FROM {table} r", "FROM (SELECT NEW.*) r") + ";"
-            )
-            delete = f"DELETE FROM graph_{target} WHERE origin='{table}' AND owner=OLD.{key}::text;"
-            if delete not in deletes:
-                deletes.append(delete)
-        conn.exec_driver_sql(f"""
-            CREATE FUNCTION graph_sync_{table}() RETURNS trigger LANGUAGE plpgsql AS $$
-            BEGIN
-                IF TG_OP <> 'INSERT' THEN {" ".join(deletes)} END IF;
-                IF TG_OP <> 'DELETE' THEN {" ".join(inserts)} END IF;
-                RETURN NULL;
-            END $$""")
+        conn.exec_driver_sql(sync_function(table, key))
         # Feed refreshes frequently change CVE scores without changing links.
         update = {
             "cves": "UPDATE OF id,cve_id",

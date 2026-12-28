@@ -11,6 +11,7 @@ from app.db.session import get_db
 from app.models import Actor, Campaign, EntityEvidence, IOC, Malware, NewsArticle
 from app.services.lifecycle import columns, present, observed
 from app.services.relevance import mentions, sql_mentions
+from app.services.ingest.campaign_store import merge_rows
 
 router = APIRouter(prefix="/evidence", tags=["evidence"])
 SECTORS = [
@@ -47,7 +48,7 @@ async def evidence(kind: str, uid: uuid.UUID, db: AsyncSession = Depends(get_db)
         *(getattr(item, "aliases", []) or []),
         *details.get("terms", []),
     ]
-    names = [v for v in names if len(v) >= 4 and "|" not in v][:20]
+    names = [v for v in dict.fromkeys(names) if len(v) >= 4 and "|" not in v][:20]
     leads = []
     if kind == "campaign":
         # Headline matches are navigation hints. Never set attribution from these.
@@ -102,6 +103,12 @@ async def evidence(kind: str, uid: uuid.UUID, db: AsyncSession = Depends(get_db)
         campaigns = list(
             await db.scalars(select(Campaign).where(or_(Campaign.actor_id == uid, linked)))
         )
+        # Reports on attributed campaigns are often the only sources for an actor.
+        reports = list(details.get("references", []))
+        for row in await db.scalars(select(EntityEvidence.details["references"]).where(
+                EntityEvidence.entity_id.in_([c.id for c in campaigns]))):
+            reports = merge_rows(reports, row or [], "url")
+        details = {**details, "references": reports}
         for family in await db.scalars(select(Malware).where(Malware.actor_id == uid)):
             connect(family, "malware")
     else:

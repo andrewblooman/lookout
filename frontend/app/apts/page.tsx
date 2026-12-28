@@ -17,7 +17,13 @@ const MOTIVATION_STYLE: Record<string, string> = {
 export default function APTsPage() {
   const [q, setQ] = useState("");
   const [page, setPage] = useState(0);
-  const { data, isLoading } = useActors({ q, limit: 24, skip: 24 * page });
+  const [sparse, setSparse] = useState(false);
+  const { data, isLoading } = useActors({
+    q,
+    limit: 24,
+    skip: 24 * page,
+    ...(sparse && { include_sparse: "true" }),
+  });
 
   return (
     <div className="p-6 max-w-[1500px] mx-auto">
@@ -47,7 +53,7 @@ export default function APTsPage() {
       </div>
 
       {/* Search */}
-      <div className="relative mb-6">
+      <div className="relative mb-3">
         <Search
           className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500"
           aria-hidden="true"
@@ -64,6 +70,26 @@ export default function APTsPage() {
           aria-label="Search threat actors"
         />
       </div>
+
+      <div className="mb-6 min-h-4 text-xs text-slate-400">
+        {(sparse || !!data?.sparse) && (
+          <label className="inline-flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={sparse}
+              onChange={(e) => {
+                setSparse(e.target.checked);
+                setPage(0);
+              }}
+            />
+            Show actors with little detail ({data?.sparse ?? "…"})
+          </label>
+        )}
+      </div>
+
+      {data?.total === 0 && (
+        <p className="text-sm text-slate-400">No matching actors.</p>
+      )}
 
       {/* Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">

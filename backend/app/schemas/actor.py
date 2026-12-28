@@ -27,4 +27,5 @@ class ActorOut(ActorBase):
 
 class ActorList(BaseModel):
     total: int
+    sparse: int = 0  # matching records with only a name or a reference
     items: list[ActorOut]

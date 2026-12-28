@@ -116,7 +116,7 @@ async def ensure_default_feeds() -> None:
             Feed(
                 name="Malpedia",
                 feed_type="malpedia",
-                url="https://malpedia.caad.fkie.fraunhofer.de/api/list/actors",
+                url="https://malpedia.caad.fkie.fraunhofer.de/api/get/actors",
                 enabled=True,
                 poll_interval_hours=168,
             ),
