@@ -3,10 +3,9 @@ import logging
 from datetime import datetime, timezone
 
 import httpx
-from sqlalchemy.dialects.postgresql import insert
+from app.services.lifecycle import store_indicators
 
 from app.db.session import AsyncSessionLocal
-from app.models import IOC
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +29,7 @@ async def run_shodan_ingest(url: str, token: str | None = None) -> dict:
 
     async with httpx.AsyncClient(timeout=30) as client:
         async with AsyncSessionLocal() as db:
+            batch = []
             for query in _DEFAULT_QUERIES:
                 params = {"key": token, "query": query, "minify": "true"}
                 try:
@@ -54,24 +54,20 @@ async def run_shodan_ingest(url: str, token: str | None = None) -> dict:
                     if not ip:
                         continue
                     tags = match.get("tags") or []
-                    stmt = (
-                        insert(IOC)
-                        .values(
-                            type="ip",
-                            value=ip,
-                            source="shodan",
-                            confidence=70,
-                            last_seen=now,
-                            tags=tags,
-                        )
-                        .on_conflict_do_update(
-                            constraint="uq_ioc_type_value",
-                            set_=dict(last_seen=now, tags=tags, source="shodan"),
-                        )
-                    )
-                    await db.execute(stmt)
+                    batch.append(dict(
+                        type="ip",
+                        value=ip,
+                        source="shodan",
+                        confidence=70,
+                        last_seen=now,
+                        tags=tags,
+                    ))
+                    if len(batch) >= 500:
+                        await store_indicators(db, batch)
+                        batch.clear()
                     upserted += 1
 
+            await store_indicators(db, batch)
             await db.commit()
 
     logger.info("Shodan ingest complete: %d IPs upserted", upserted)

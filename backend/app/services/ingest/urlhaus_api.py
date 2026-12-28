@@ -1,68 +1,68 @@
-"""Ingests recent malware payload hashes from Abuse.ch URLhaus API."""
-import logging
-from datetime import datetime, timezone
-
+"""Authenticated abuse.ch feeds. Only retrieve indicator metadata."""
 import httpx
-from sqlalchemy.dialects.postgresql import insert
+from app.services.lifecycle import parse_timestamp, store_indicators
 
 from app.db.session import AsyncSessionLocal
-from app.models import IOC
-from app.services.ioc_types import normalize_ioc_type
 
-logger = logging.getLogger(__name__)
+PAYLOADS = "https://urlhaus-api.abuse.ch/v1/payloads/recent/"
+URLS = "https://urlhaus-api.abuse.ch/v1/urls/recent/"
+THREATFOX = "https://threatfox-api.abuse.ch/api/v1/"
+TYPES = {"domain": "domain", "url": "url", "ip:port": "ip:port",
+         "sha256_hash": "hash-sha256", "md5_hash": "hash-md5", "sha1_hash": "hash-sha1"}
+
+
+async def _store(source, indicators):
+    values = []
+    for kind, value, score, first, last, tags in indicators:
+        if not kind or not value:
+            continue
+        values.append(dict(type=kind, value=value, source=source, confidence=int(score),
+                           first_seen=parse_timestamp(first), last_seen=parse_timestamp(last),
+                           tags=list(dict.fromkeys(t for t in tags if t))))
+    count = 0
+    async with AsyncSessionLocal() as db:
+        for offset in range(0, len(values), 500):
+            count += await store_indicators(db, values[offset:offset + 500])
+        await db.commit()
+    return {"upserted": count}
 
 
 async def run_urlhaus_api_ingest(url: str, token: str | None = None) -> dict:
-    if not token:
-        raise ValueError(
-            "URLhaus API requires an Auth-Key — register at abuse.ch to get a free API key, "
-            "then add it in the feed settings"
-        )
-    logger.info("Starting URLhaus API ingest from %s", url)
+    if url not in (URLS, PAYLOADS) or not token:
+        raise ValueError("URLhaus requires an official recent URLs or payloads endpoint and Auth-Key")
     async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.post(
-            url,
-            headers={
-                "Content-Type": "application/x-www-form-urlencoded",
-                "Auth-Key": token,
-            },
-        )
+        resp = await client.get(url, headers={"Auth-Key": token})
         resp.raise_for_status()
         data = resp.json()
+    if url == URLS:
+        return await _store("urlhaus_urls", (
+            ("url", item["url"], 85, item["date_added"], None,
+             [item.get("url_status"), *(item.get("tags") or [])])
+            for item in data["urls"]
+        ))
+    return await _store("urlhaus_api", (
+        (TYPES[key], item.get(key), 85, item["firstseen"], None,
+         [item.get("file_type"), item.get("signature")])
+        for item in data["payloads"] for key in ("sha256_hash", "md5_hash")
+    ))
 
-    payloads = data.get("payloads") or []
-    upserted = 0
-    now = datetime.now(timezone.utc)
 
-    async with AsyncSessionLocal() as db:
-        for payload in payloads:
-            tags = [
-                t for t in [payload.get("file_type"), payload.get("signature")]
-                if t
-            ]
-            for hash_type, hash_key in [("hash-sha256", "sha256_hash"), ("hash-md5", "md5_hash")]:
-                value = payload.get(hash_key, "").strip()
-                if not value:
-                    continue
-                stmt = (
-                    insert(IOC)
-                    .values(
-                        type=normalize_ioc_type(hash_type),
-                        value=value,
-                        source="urlhaus_api",
-                        confidence=85,
-                        last_seen=now,
-                        tags=tags,
-                    )
-                    .on_conflict_do_update(
-                        constraint="uq_ioc_type_value",
-                        set_=dict(last_seen=now, tags=tags, source="urlhaus_api"),
-                    )
-                )
-                await db.execute(stmt)
-                upserted += 1
-
-        await db.commit()
-
-    logger.info("URLhaus API ingest complete: %d hashes upserted", upserted)
-    return {"upserted": upserted}
+async def run_threatfox_ingest(url: str, token: str | None = None) -> dict:
+    if url != THREATFOX or not token:
+        raise ValueError(f"ThreatFox requires {THREATFOX} and an Auth-Key")
+    async with httpx.AsyncClient(timeout=30) as client:
+        resp = await client.post(url, headers={"Auth-Key": token},
+                                 # Overlap daily polls so scheduling jitter leaves no gap.
+                                 json={"query": "get_iocs", "days": 2})
+        resp.raise_for_status()
+        data = resp.json()
+    if data.get("query_status") == "no_result":
+        return {"upserted": 0}
+    if data.get("query_status") != "ok":
+        raise ValueError("ThreatFox query failed")
+    return await _store("threatfox", (
+        (TYPES.get(item["ioc_type"]), item["ioc"], item["confidence_level"],
+         item["first_seen"], item.get("last_seen"),
+         [item.get("malware_printable"), item.get("threat_type"), *(item.get("tags") or [])])
+        for item in data["data"]
+    ))

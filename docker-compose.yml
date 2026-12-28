@@ -1,12 +1,12 @@
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: lookout
       POSTGRES_PASSWORD: lookout
       POSTGRES_DB: lookout
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata19:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U lookout"]
       interval: 5s
@@ -14,7 +14,7 @@ services:
       retries: 5
 
   redis:
-    image: redis:7-alpine
+    image: redis:8.12-alpine
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -22,15 +22,17 @@ services:
       retries: 5
 
   backend:
+    volumes:
+      - ./geoip:/geoip:ro
     build:
       context: ./backend
       dockerfile: Dockerfile
     env_file: .env
     environment:
-      DATABASE_URL: postgresql+asyncpg://lookout:lookout@db:5432/lookout
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
       REDIS_URL: redis://redis:6379/0
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -42,6 +44,20 @@ services:
       timeout: 5s
       retries: 10
       start_period: 15s
+
+  siem:
+    build: ./backend
+    command: uvicorn app.siem:app --host 0.0.0.0 --port 8001 --no-access-log
+    env_file:
+      - path: .siem.env
+        required: false
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+    ports:
+      - "127.0.0.1:8001:8001"
+    depends_on:
+      backend:
+        condition: service_healthy
 
   frontend:
     build:
@@ -57,4 +73,4 @@ services:
         condition: service_healthy
 
 volumes:
-  pgdata:
+  pgdata19:

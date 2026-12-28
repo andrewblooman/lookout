@@ -15,7 +15,7 @@ export function CampaignsCard() {
 
   return (
     <div className="cyber-card flex flex-col h-full">
-      <div className="flex items-center gap-2 px-5 pt-4 pb-2 border-b border-[#1e293b] shrink-0">
+      <div className="flex items-center gap-2 px-5 pt-4 pb-2 border-b border-line shrink-0">
         <Crosshair className="w-4 h-4 text-cyan-400" aria-hidden="true" />
         <h2 className="text-sm font-semibold text-slate-200 tracking-wide uppercase">
           Active Campaigns
@@ -33,7 +33,7 @@ export function CampaignsCard() {
         </span>
       </div>
 
-      <div className="flex-1 overflow-y-auto divide-y divide-[#1e293b]">
+      <div className="flex-1 overflow-y-auto divide-y divide-line">
         {isLoading && (
           <div className="space-y-3 p-4">
             {Array.from({ length: 5 }).map((_, i) => (

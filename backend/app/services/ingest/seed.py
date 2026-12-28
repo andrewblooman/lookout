@@ -7,6 +7,7 @@ from sqlalchemy import select, func
 from app.db.session import AsyncSessionLocal
 from app.models import Actor, Campaign, IOC, CVE, NewsArticle, Feed, Report, Malware
 from app.core.config import settings
+from app.services.ingest.context import EPSS, OSV
 
 logger = logging.getLogger(__name__)
 
@@ -529,6 +530,8 @@ async def seed_if_empty() -> None:
 
         # Seed default feeds
         feeds = [
+            Feed(name="FIRST EPSS", feed_type="first_epss", url=EPSS),
+            Feed(name="OSV", feed_type="osv", url=OSV),
             # --- Already-implemented types ---
             Feed(
                 name="CISA Known Exploited Vulnerabilities",

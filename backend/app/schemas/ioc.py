@@ -20,6 +20,10 @@ class IOCCreate(IOCBase):
 
 
 class IOCOut(IOCBase):
+    effective_confidence: int | None = None
+    status: str | None = None
+    sources: list[str] = []
+    expires_at: datetime | None = None
     model_config = {"from_attributes": True}
     id: uuid.UUID
     created_at: datetime

@@ -15,10 +15,11 @@ export const useDashboardSummary = () =>
     refetchInterval: 60_000,
   });
 
-export const useHeatmap = () =>
-  useTanQuery<{ points: HeatmapPoint[] }>({
-    queryKey: ["dashboard", "heatmap"],
-    queryFn: () => api.get("/api/v1/dashboard/heatmap"),
+export const useHeatmap = (layer: string, days: string) =>
+  useTanQuery<{ points: HeatmapPoint[]; unmapped:number; error?:string; release?:string; as_of?:string }>({
+    queryKey: ["dashboard", "heatmap", layer, days],
+    queryFn: () => api.get(`/api/v1/dashboard/heatmap?layer=${layer}&days=${days}`),
+    refetchInterval: 300_000,
     staleTime: 300_000,
   });
 
@@ -134,10 +135,10 @@ export const useTrendDetail = (id: string) =>
   });
 
 // Graph
-export const useGraph = () =>
+export const useGraph = (params: string) =>
   useTanQuery<GraphData>({
-    queryKey: ["graph"],
-    queryFn: () => api.get("/api/v1/graph"),
+    queryKey: ["graph", params],
+    queryFn: () => api.get("/api/v1/graph?" + params),
     staleTime: 300_000,
   });
 

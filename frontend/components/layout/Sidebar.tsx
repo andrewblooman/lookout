@@ -20,6 +20,7 @@ const NAV = [
   { href: "/news", icon: Newspaper, label: "News" },
   { href: "/reports", icon: FileText, label: "Reports" },
   { href: "/graph", icon: Network, label: "Graph" },
+  { href: "/settings/organisation", icon: Users, label: "Organisation" },
   { href: "/settings/feeds", icon: Rss, label: "Feeds" },
 ];
 
@@ -32,20 +33,20 @@ export function Sidebar() {
       className={cn(
         "flex flex-col border-r transition-all duration-200",
         "shrink-0 bg-white border-slate-200",
-        "dark:bg-[#0a0f1e] dark:border-[#1e293b]",
-        collapsed ? "w-16" : "w-56"
+        "dark:bg-canvas dark:border-line",
+        collapsed ? "w-16" : "w-16 md:w-56"
       )}
     >
       {/* Logo */}
-      <div className="flex items-center gap-3 px-4 py-5 border-b border-slate-200 dark:border-[#1e293b]">
-        <div className="relative w-8 h-8 shrink-0">
+      <div className="flex items-center gap-3 px-4 py-5 border-b border-slate-200 dark:border-line">
+        <div className={collapsed ? "hidden" : "relative w-8 h-8 shrink-0 hidden md:block"}>
           <div className="w-8 h-8 rounded-lg bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center">
             <Shield className="w-4 h-4 text-cyan-400" aria-hidden="true" />
           </div>
           <div className="absolute inset-0 rounded-lg bg-cyan-400/10 blur-sm" />
         </div>
         {!collapsed && (
-          <span className="font-bold text-sm tracking-widest uppercase text-cyan-600 dark:text-cyan-400 glow-accent font-mono">
+          <span className="hidden md:block font-bold text-sm tracking-widest uppercase text-cyan-600 dark:text-cyan-400 font-mono">
             Lookout
           </span>
         )}
@@ -66,7 +67,7 @@ export function Sidebar() {
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 py-4 px-2 space-y-1" aria-label="Main navigation">
+      <nav className="flex-1 overflow-y-auto py-4 px-2 space-y-1" aria-label="Main navigation">
         {NAV.map(({ href, icon: Icon, label }) => {
           const active = pathname === href || (href !== "/" && pathname.startsWith(href));
           return (
@@ -81,13 +82,13 @@ export function Sidebar() {
                 collapsed && "justify-center"
               )}
               aria-current={active ? "page" : undefined}
-              title={collapsed ? label : undefined}
+              title={label} aria-label={label}
             >
               <Icon
                 className={cn("w-4 h-4 shrink-0", active && "text-cyan-600 dark:text-cyan-400")}
                 aria-hidden="true"
               />
-              {!collapsed && <span className="text-sm font-medium">{label}</span>}
+              {!collapsed && <span className="hidden md:block text-sm font-medium">{label}</span>}
               {!collapsed && active && (
                 <span className="ml-auto w-1.5 h-1.5 rounded-full bg-cyan-400" />
               )}
@@ -97,7 +98,7 @@ export function Sidebar() {
       </nav>
 
       {/* Theme toggle */}
-      <div className={cn("p-4 border-t border-slate-200 dark:border-[#1e293b]", collapsed && "flex justify-center")}>
+      <div className={cn("p-4 border-t border-slate-200 dark:border-line", collapsed && "flex justify-center")}>
         <ThemeToggle compact={collapsed} />
       </div>
     </aside>

@@ -20,6 +20,9 @@ class NewsArticleCreate(NewsArticleBase):
 
 
 class NewsArticleOut(NewsArticleBase):
+    matches: list[str] = []
+    topics: list[str] = []
+    priority: int | None = None
     model_config = {"from_attributes": True}
     id: uuid.UUID
     created_at: datetime

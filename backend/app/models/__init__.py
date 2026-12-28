@@ -1,3 +1,4 @@
+from app.models.evidence import EntityEvidence
 from app.models.actor import Actor
 from app.models.campaign import Campaign
 from app.models.ioc import IOC
@@ -8,4 +9,4 @@ from app.models.feed import Feed
 from app.models.report import Report
 from app.models.malware import Malware
 
-__all__ = ["Actor", "Campaign", "IOC", "CVE", "NewsArticle", "Relationship", "Feed", "Report", "Malware"]
+__all__ = ["EntityEvidence", "Actor", "Campaign", "IOC", "CVE", "NewsArticle", "Relationship", "Feed", "Report", "Malware"]

@@ -54,6 +54,8 @@ def _parse_iso(raw: str) -> datetime | None:
 
 async def run_nvd_cve_ingest(url: str, token: str | None = None) -> dict:
     url = _nvd_url(url)
+    if token and url != "https://services.nvd.nist.gov/rest/json/cves/2.0":
+        raise ValueError("Authenticated NVD feeds require the official NVD CVE endpoint")
     now = datetime.now(timezone.utc)
     # Use lastModified dates so CVSS updates on older CVEs are captured too
     start = (now - timedelta(days=30)).strftime("%Y-%m-%dT00:00:00.000")

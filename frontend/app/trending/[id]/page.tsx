@@ -235,14 +235,14 @@ export default function TrendDetailPage() {
           <div className="cyber-card overflow-hidden">
             <table className="w-full text-xs">
               <thead>
-                <tr className="border-b border-[#1e293b]">
+                <tr className="border-b border-line">
                   <th className="text-left px-4 py-2.5 text-slate-600 uppercase tracking-wide font-medium w-24">Type</th>
                   <th className="text-left px-4 py-2.5 text-slate-600 uppercase tracking-wide font-medium">Value</th>
                   <th className="text-left px-4 py-2.5 text-slate-600 uppercase tracking-wide font-medium w-24">Confidence</th>
                   <th className="text-left px-4 py-2.5 text-slate-600 uppercase tracking-wide font-medium">Tags</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#1e293b]">
+              <tbody className="divide-y divide-line">
                 {trend.iocs.map((ioc) => (
                   <tr key={ioc.id} className="hover:bg-white/[0.02] transition-colors">
                     <td className="px-4 py-2.5">

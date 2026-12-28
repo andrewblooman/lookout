@@ -22,7 +22,22 @@ class CVECreate(CVEBase):
     pass
 
 
+class Context(BaseModel):
+    model_config = {"from_attributes": True}
+    epss: float | None
+    percentile: float | None
+    score_date: date | None
+    osv_checked: datetime | None
+    osv_found: bool | None
+    packages: list[str] | None
+
+
 class CVEOut(CVEBase):
+    priority: int | None = None
+    reasons: dict[str, int] = {}
+    context: Context | None = None
+    matches: list[str] = []
+    exposure: str = "unknown"
     model_config = {"from_attributes": True}
     id: uuid.UUID
     created_at: datetime

@@ -1,5 +1,8 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { IndicatorReview } from "@/components/IndicatorReview";
 import { useState } from "react";
 import { useIOCs, useIOCSummary } from "@/lib/hooks/useQuery";
 import { Shield, Search } from "lucide-react";
@@ -7,6 +10,7 @@ import { cn, relativeTime } from "@/lib/utils";
 
 const TYPE_STYLE: Record<string, string> = {
   ip: "bg-blue-500/10 text-blue-400 border-blue-500/20",
+  "ip:port": "bg-indigo-500/10 text-indigo-400 border-indigo-500/20",
   domain: "bg-purple-500/10 text-purple-400 border-purple-500/20",
   "hash-sha256": "bg-amber-500/10 text-amber-400 border-amber-500/20",
   "hash-md5": "bg-orange-500/10 text-orange-400 border-orange-500/20",
@@ -14,7 +18,7 @@ const TYPE_STYLE: Record<string, string> = {
   url: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20",
 };
 
-const TYPES = ["ip", "domain", "hash-sha256", "hash-md5", "hash-sha1", "url"];
+const TYPES = ["ip", "ip:port", "domain", "hash-sha256", "hash-md5", "hash-sha1", "url"];
 
 function ConfidenceBar({ value }: { value: number }) {
   const color = value >= 80 ? "bg-red-500" : value >= 60 ? "bg-amber-500" : "bg-green-500";
@@ -30,6 +34,7 @@ function ConfidenceBar({ value }: { value: number }) {
 
 const TYPE_ICON: Record<string, string> = {
   ip: "IP",
+  "ip:port": "IP:Port",
   domain: "DOM",
   "hash-sha256": "SHA256",
   "hash-md5": "MD5",
@@ -40,12 +45,23 @@ const TYPE_ICON: Record<string, string> = {
 export default function IOCsPage() {
   const [q, setQ] = useState("");
   const [type, setType] = useState("");
+  const [state,setState] = useState("");
+  const [multi,setMulti] = useState(false);
+  const [review,setReview] = useState("");
+  const [qualityOpen,showQuality]=useState(false);
+  const quality = useQuery({
+    queryKey:["iocs","quality"], enabled:qualityOpen,
+    queryFn:()=>api.get<{source:string;total:number;fresh:number;dated:number;score:number;latest:string}[]>("/api/v1/iocs/quality"),
+  });
+  const counts = useQuery({queryKey:["iocs","lifecycle"],queryFn:()=>api.get<Record<string,number>>("/api/v1/iocs/lifecycle")});
   const [page, setPage] = useState(0);
   const limit = 20;
   const { data, isLoading } = useIOCs({
     limit,
     skip: page * limit,
     ...(q ? { q } : {}),
+    ...(state ? { state } : {}),
+    ...(multi ? { corroborated: "true" } : {}),
     ...(type ? { type } : {}),
   });
   const { data: summary } = useIOCSummary();
@@ -54,12 +70,12 @@ export default function IOCsPage() {
     <div className="p-6 max-w-6xl mx-auto">
       <div className="flex items-center gap-3 mb-6">
         <Shield className="w-5 h-5 text-cyan-400" aria-hidden="true" />
-        <h1 className="text-xl font-bold text-slate-100">Indicators of Compromise</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-100">Indicators of Compromise</h1>
         <span className="ml-2 text-sm text-slate-500">{data?.total ?? "…"} IOCs</span>
       </div>
 
       {/* Type summary widgets */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 mb-6">
         {TYPES.map((t) => {
           const count = summary?.by_type[t] ?? null;
           const isActive = type === t;
@@ -85,6 +101,25 @@ export default function IOCsPage() {
         })}
       </div>
 
+      <details className="cyber-card mb-4 p-4 text-xs" onToggle={e=>showQuality(e.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-semibold">Source quality</summary>
+        <p className="my-3 text-slate-400">Original source only. Score combines the share within its lifetime (70%) and the share with sighting dates (30%). Import dates may count as sightings. This measures data coverage, not accuracy.</p>
+        {quality.isError && <p>Quality summary unavailable</p>}
+        <div className="overflow-auto"><table className="text-left w-full">
+          <thead><tr>{["Original source","Records","Within lifetime","Dated","Latest","Score"].map(h=><th className="p-2" key={h}>{h}</th>)}</tr></thead>
+          <tbody>{quality.data?.map(s=><tr key={s.source} className="border-t border-line">
+            {[s.source,s.total,s.fresh,s.dated,relativeTime(s.latest),s.score+"/100"].map((v,i)=><td key={i} className="p-2">{v.toLocaleString()}</td>)}
+          </tr>)}</tbody>
+        </table></div>
+      </details>
+      {review && <IndicatorReview id={review} close={()=>setReview("")}/>}
+      <div className="flex flex-wrap gap-2 mb-3">
+        {["","active","aging","expired","retired","allowlisted","false_positive"].map(v=>
+          <button key={v} className="text-xs capitalize rounded-md p-2 border border-line aria-pressed:text-cyan-400 aria-pressed:border-current" aria-pressed={state===v}
+            onClick={()=>{setState(v);setPage(0);}}>{v ? v.replace("_"," ")+(counts.data?" · "+(counts.data[v]??0).toLocaleString():""):"All states"}</button>)}
+        <label className="text-xs flex gap-2 items-center"><input type="checkbox" checked={multi} onChange={e=>{setMulti(e.target.checked);setPage(0);}}/>Multiple sources</label>
+      </div>
+      <p className="mb-4 text-xs text-slate-400">Review a status to see source history or suppress an indicator. Automatic expiry runs from the latest sighting, falling back to first seen or import date. IPs and URLs last 30 days, domains 90 days and hashes 365 days.</p>
       {/* Filters */}
       <div className="flex flex-wrap gap-3 mb-5">
         <div className="relative flex-1 min-w-56">
@@ -94,39 +129,39 @@ export default function IOCsPage() {
             placeholder="Search by value…"
             value={q}
             onChange={(e) => { setQ(e.target.value); setPage(0); }}
-            className="w-full bg-[#111827] border border-[#1e293b] rounded-lg pl-9 pr-4 py-2.5 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 transition-colors"
+            className="w-full bg-paper border border-line rounded-lg pl-9 pr-4 py-2.5 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 transition-colors"
             aria-label="Search IOCs by value"
           />
         </div>
         <div className="flex gap-2 flex-wrap">
           <button
             onClick={() => { setType(""); setPage(0); }}
-            className={cn("px-3 py-2 text-xs rounded-lg border transition-all cursor-pointer", !type ? "bg-cyan-500/10 border-cyan-500/30 text-cyan-400" : "border-[#1e293b] text-slate-500 hover:border-slate-600")}
+            className={cn("px-3 py-2 text-xs rounded-lg border transition-all cursor-pointer", !type ? "bg-cyan-500/10 border-cyan-500/30 text-cyan-400" : "border-line text-slate-500 hover:border-slate-600")}
           >All</button>
           {TYPES.map((t) => (
             <button
               key={t}
               onClick={() => { setType(t); setPage(0); }}
-              className={cn("px-3 py-2 text-xs rounded-lg border transition-all cursor-pointer font-mono", type === t ? "bg-cyan-500/10 border-cyan-500/30 text-cyan-400" : "border-[#1e293b] text-slate-500 hover:border-slate-600")}
+              className={cn("px-3 py-2 text-xs rounded-lg border transition-all cursor-pointer font-mono", type === t ? "bg-cyan-500/10 border-cyan-500/30 text-cyan-400" : "border-line text-slate-500 hover:border-slate-600")}
             >{t}</button>
           ))}
         </div>
       </div>
 
       {/* Table */}
-      <div className="cyber-card overflow-hidden">
+      <div className="cyber-card overflow-x-auto">
         <table className="w-full text-sm" aria-label="Indicators of compromise table">
           <thead>
-            <tr className="border-b border-[#1e293b] bg-[#0a0f1e]">
-              {["Type", "Value", "Confidence", "Tags", "Last Seen", "Source"].map((h) => (
+            <tr className="border-b border-line bg-canvas">
+              {["Type", "Value", "Status", "Adjusted confidence", "Tags", "Last Seen", "Source"].map((h) => (
                 <th key={h} className="px-4 py-3 text-left text-[10px] uppercase tracking-widest text-slate-600 font-semibold">{h}</th>
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#1e293b]">
+          <tbody className="divide-y divide-line">
             {isLoading && Array.from({ length: 10 }).map((_, i) => (
               <tr key={i}>
-                {Array.from({ length: 6 }).map((_, j) => (
+                {Array.from({ length: 7 }).map((_, j) => (
                   <td key={j} className="px-4 py-3">
                     <div className="h-3 bg-slate-800 rounded animate-pulse" />
                   </td>
@@ -143,8 +178,11 @@ export default function IOCsPage() {
                 <td className="px-4 py-3 max-w-xs">
                   <span className="font-mono text-xs text-slate-200 break-all">{ioc.value}</span>
                 </td>
-                <td className="px-4 py-3 w-32">
-                  <ConfidenceBar value={ioc.confidence} />
+                <td className="px-4 py-3">
+                  <button className="text-cyan-400 text-xs rounded-md border border-line px-2 py-1 whitespace-nowrap" onClick={()=>setReview(ioc.id)}>{ioc.status.replace("_"," ")} ↗</button>
+                </td>
+                <td className="px-4 py-3 min-w-32">
+                  <ConfidenceBar value={ioc.effective_confidence} />
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex flex-wrap gap-1">
@@ -154,7 +192,7 @@ export default function IOCsPage() {
                   </div>
                 </td>
                 <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">{relativeTime(ioc.last_seen)}</td>
-                <td className="px-4 py-3 text-xs text-slate-500 font-mono">{ioc.source ?? "—"}</td>
+                <td className="px-4 py-3 text-xs text-slate-500 font-mono">{ioc.sources.join(", ") || "—"}</td>
               </tr>
             ))}
           </tbody>
@@ -172,11 +210,11 @@ export default function IOCsPage() {
           </p>
           <div className="flex gap-2">
             <button onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0}
-              className="px-3 py-1.5 text-xs rounded border border-[#1e293b] text-slate-400 disabled:opacity-30 hover:border-slate-600 transition-colors cursor-pointer disabled:cursor-not-allowed">
+              className="px-3 py-1.5 text-xs rounded border border-line text-slate-400 disabled:opacity-30 hover:border-slate-600 transition-colors cursor-pointer disabled:cursor-not-allowed">
               Previous
             </button>
             <button onClick={() => setPage((p) => p + 1)} disabled={(page + 1) * limit >= data.total}
-              className="px-3 py-1.5 text-xs rounded border border-[#1e293b] text-slate-400 disabled:opacity-30 hover:border-slate-600 transition-colors cursor-pointer disabled:cursor-not-allowed">
+              className="px-3 py-1.5 text-xs rounded border border-line text-slate-400 disabled:opacity-30 hover:border-slate-600 transition-colors cursor-pointer disabled:cursor-not-allowed">
               Next
             </button>
           </div>

@@ -27,7 +27,7 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
       aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
     >
       {isDark ? <Sun className="w-4 h-4 shrink-0" aria-hidden="true" /> : <Moon className="w-4 h-4 shrink-0" aria-hidden="true" />}
-      {!compact && <span>{isDark ? "Light mode" : "Dark mode"}</span>}
+      {!compact && <span className="hidden md:inline">{isDark ? "Light mode" : "Dark mode"}</span>}
     </button>
   );
 }

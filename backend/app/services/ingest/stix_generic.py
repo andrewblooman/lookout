@@ -1,13 +1,14 @@
 """Ingests a generic STIX 2.x bundle — maps intrusion-sets to actors, indicators to IOCs."""
 import logging
 import re
+from datetime import datetime, timezone
 
 import httpx
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
+from app.services.lifecycle import parse_timestamp, store_indicators
 
 from app.db.session import AsyncSessionLocal
-from app.models import Actor, IOC
+from app.models import Actor
 from app.services.ioc_types import normalize_ioc_type
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,16 @@ def _parse_stix_pattern(pattern: str) -> list[tuple[str, str]]:
     return results
 
 
+def _sighting_dates(obj, now):
+    """Listing a still-valid indicator refreshes it. Past valid_until, keep the provider's dates."""
+    first = parse_timestamp(obj.get("valid_from")) or parse_timestamp(obj.get("created"))
+    first = min(first, now) if first else None
+    until = parse_timestamp(obj.get("valid_until"))
+    if until and until <= now:
+        return first, min(parse_timestamp(obj.get("modified")) or first or until, until)
+    return first, now
+
+
 async def run_stix_generic_ingest(url: str, source_name: str = "stix", token: str | None = None) -> dict:
     logger.info("Starting STIX generic ingest from %s", url)
     headers = {}
@@ -46,8 +57,10 @@ async def run_stix_generic_ingest(url: str, source_name: str = "stix", token: st
     objects = bundle.get("objects", [])
     actors_upserted = 0
     iocs_upserted = 0
+    now = datetime.now(timezone.utc)
 
     async with AsyncSessionLocal() as db:
+        batch = []
         for obj in objects:
             obj_type = obj.get("type", "")
 
@@ -84,29 +97,28 @@ async def run_stix_generic_ingest(url: str, source_name: str = "stix", token: st
                     ))
                 actors_upserted += 1
 
-            elif obj_type == "indicator":
+            elif obj_type == "indicator" and not obj.get("revoked", False):
                 pattern = obj.get("pattern", "")
                 if not pattern:
                     continue
+                first_seen, last_seen = _sighting_dates(obj, now)
                 labels = obj.get("labels") or []
                 for ioc_type, value in _parse_stix_pattern(pattern):
-                    stmt = (
-                        insert(IOC)
-                        .values(
-                            type=normalize_ioc_type(ioc_type),
-                            value=value,
-                            source=source_name,
-                            confidence=75,
-                            tags=labels[:10],
-                        )
-                        .on_conflict_do_update(
-                            constraint="uq_ioc_type_value",
-                            set_=dict(source=source_name, tags=labels[:10]),
-                        )
-                    )
-                    await db.execute(stmt)
+                    batch.append(dict(
+                        type=normalize_ioc_type(ioc_type),
+                        value=value,
+                        source=source_name,
+                        confidence=75,
+                        first_seen=first_seen,
+                        last_seen=last_seen,
+                        tags=labels[:10],
+                    ))
+                    if len(batch) >= 500:
+                        await store_indicators(db, batch)
+                        batch.clear()
                     iocs_upserted += 1
 
+        await store_indicators(db, batch)
         await db.commit()
 
     logger.info(

@@ -8,9 +8,9 @@ import type { Feed } from "@/types";
 
 const FEED_TYPES = [
   "cisa_kev", "rss",
-  "urlhaus_iocs", "urlhaus_api",
-  "mitre_attack", "nvd_cve",
-  "alienvault_otx", "shodan", "malpedia",
+  "urlhaus_iocs", "urlhaus_api", "threatfox",
+  "mitre_attack", "nvd_cve", "first_epss", "osv",
+  "alienvault_otx", "abuseipdb", "shodan", "malpedia",
   "ssl_blacklist", "disarm", "apt_campaigns",
   "wiz_stix", "taxii", "generic_api",
 ];
@@ -18,10 +18,14 @@ const FEED_TYPE_LABEL: Record<string, string> = {
   cisa_kev:       "CISA KEV",
   rss:            "RSS",
   urlhaus_iocs:   "URLhaus IOCs",
-  urlhaus_api:    "URLhaus Payloads",
+  urlhaus_api:    "URLhaus API",
+  threatfox:      "ThreatFox",
   mitre_attack:   "MITRE ATT&CK",
   nvd_cve:        "NVD CVE",
+  first_epss:     "FIRST EPSS",
+  osv:            "OSV",
   alienvault_otx: "AlienVault OTX",
+  abuseipdb:      "AbuseIPDB",
   shodan:         "Shodan",
   malpedia:       "Malpedia",
   ssl_blacklist:  "SSL Blacklist",
@@ -72,7 +76,7 @@ function AddFeedModal({ onClose }: { onClose: () => void }) {
       <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} aria-hidden="true" />
       <form
         onSubmit={handleSubmit}
-        className="relative w-full max-w-md bg-[#0f172a] border border-[#1e293b] rounded-xl shadow-2xl p-6 space-y-4"
+        className="relative w-full max-w-md bg-paper border border-line rounded-xl shadow-2xl p-6 space-y-4"
       >
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-slate-100">Add Feed</h2>
@@ -85,13 +89,13 @@ function AddFeedModal({ onClose }: { onClose: () => void }) {
           <div>
             <label htmlFor="feed-name" className="block text-xs text-slate-400 mb-1">Name</label>
             <input id="feed-name" required value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-              className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors" />
+              className="w-full bg-paper border border-line rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors" />
           </div>
 
           <div>
             <label htmlFor="feed-type" className="block text-xs text-slate-400 mb-1">Feed Type</label>
             <select id="feed-type" value={form.feed_type} onChange={(e) => setForm((f) => ({ ...f, feed_type: e.target.value }))}
-              className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors cursor-pointer">
+              className="w-full bg-paper border border-line rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors cursor-pointer">
               {FEED_TYPES.map((t) => <option key={t} value={t}>{FEED_TYPE_LABEL[t]}</option>)}
             </select>
           </div>
@@ -100,7 +104,7 @@ function AddFeedModal({ onClose }: { onClose: () => void }) {
             <label htmlFor="feed-url" className="block text-xs text-slate-400 mb-1">URL</label>
             <input id="feed-url" type="url" required value={form.url} onChange={(e) => setForm((f) => ({ ...f, url: e.target.value }))}
               placeholder="https://…"
-              className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2.5 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors font-mono" />
+              className="w-full bg-paper border border-line rounded-lg px-3 py-2.5 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors font-mono" />
           </div>
 
           <div>
@@ -110,7 +114,7 @@ function AddFeedModal({ onClose }: { onClose: () => void }) {
             <div className="relative">
               <input id="feed-token" type="password" value={form.api_token} onChange={(e) => setForm((f) => ({ ...f, api_token: e.target.value }))}
                 placeholder="Bearer token or API key"
-                className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2.5 pr-9 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors" />
+                className="w-full bg-paper border border-line rounded-lg px-3 py-2.5 pr-9 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 transition-colors" />
               <Lock className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
             </div>
           </div>
@@ -119,13 +123,13 @@ function AddFeedModal({ onClose }: { onClose: () => void }) {
             <label htmlFor="feed-interval" className="block text-xs text-slate-400 mb-1">Poll Interval (hours)</label>
             <input id="feed-interval" type="number" min={1} max={168} value={form.poll_interval_hours}
               onChange={(e) => setForm((f) => ({ ...f, poll_interval_hours: Number(e.target.value) }))}
-              className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors" />
+              className="w-full bg-paper border border-line rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors" />
           </div>
         </div>
 
         <div className="flex justify-end gap-3 pt-2">
           <button type="button" onClick={onClose}
-            className="px-4 py-2 text-sm text-slate-400 border border-[#1e293b] rounded-lg hover:border-slate-600 transition-colors cursor-pointer">
+            className="px-4 py-2 text-sm text-slate-400 border border-line rounded-lg hover:border-slate-600 transition-colors cursor-pointer">
             Cancel
           </button>
           <button type="submit" disabled={createFeed.isPending}
@@ -153,7 +157,7 @@ function FeedRow({ feed }: { feed: Feed }) {
   const handleToggle = () => updateFeed.mutate({ id: feed.id, data: { enabled: !feed.enabled } });
 
   return (
-    <tr className="border-b border-[#1e293b] hover:bg-white/[0.02] transition-colors">
+    <tr className="border-b border-line hover:bg-white/[0.02] transition-colors">
       <td className="px-4 py-4">
         <div className="flex items-center gap-2">
           <p className="text-sm font-medium text-slate-200">{feed.name}</p>
@@ -237,7 +241,7 @@ export default function FeedsPage() {
     <div className="p-6 max-w-5xl mx-auto">
       <div className="flex items-center gap-3 mb-6">
         <Rss className="w-5 h-5 text-cyan-400" aria-hidden="true" />
-        <h1 className="text-xl font-bold text-slate-100">Intelligence Feeds</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-100">Intelligence Feeds</h1>
         <span className="ml-2 text-sm text-slate-500">{data?.total ?? "…"} feeds</span>
         <button
           onClick={() => setShowModal(true)}
@@ -252,7 +256,7 @@ export default function FeedsPage() {
       <div className="cyber-card overflow-hidden">
         <table className="w-full text-sm" aria-label="Intelligence feeds table">
           <thead>
-            <tr className="border-b border-[#1e293b] bg-[#0a0f1e]">
+            <tr className="border-b border-line bg-canvas">
               {["Feed", "Type", "Interval", "Last Run", "Status", "Enabled", "Actions"].map((h) => (
                 <th key={h} className="px-4 py-3 text-left text-[10px] uppercase tracking-widest text-slate-600 font-semibold">{h}</th>
               ))}
@@ -260,7 +264,7 @@ export default function FeedsPage() {
           </thead>
           <tbody>
             {isLoading && Array.from({ length: 4 }).map((_, i) => (
-              <tr key={i} className="border-b border-[#1e293b]">
+              <tr key={i} className="border-b border-line">
                 {Array.from({ length: 7 }).map((_, j) => (
                   <td key={j} className="px-4 py-4">
                     <div className="h-3 bg-slate-800 rounded animate-pulse" />

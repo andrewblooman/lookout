@@ -9,7 +9,7 @@ export function CVECard() {
 
   return (
     <div className="cyber-card flex flex-col h-full">
-      <div className="flex items-center gap-2 px-5 pt-4 pb-2 border-b border-[#1e293b] shrink-0">
+      <div className="flex items-center gap-2 px-5 pt-4 pb-2 border-b border-line shrink-0">
         <Bug className="w-4 h-4 text-cyan-400" aria-hidden="true" />
         <h2 className="text-sm font-semibold text-slate-200 tracking-wide uppercase">
           KEV Vulnerabilities
@@ -20,13 +20,13 @@ export function CVECard() {
       </div>
 
       {/* Column headers */}
-      <div className="grid grid-cols-[1fr_52px_80px_56px] gap-2 px-5 py-2 border-b border-[#1e293b] bg-[#0a0f1e]">
+      <div className="grid grid-cols-[1fr_52px_80px_56px] gap-2 px-5 py-2 border-b border-line bg-canvas">
         {["CVE ID", "CVSS", "Severity", "KEV"].map((h) => (
           <span key={h} className="text-[10px] uppercase tracking-widest text-slate-600 font-semibold">{h}</span>
         ))}
       </div>
 
-      <div className="flex-1 overflow-y-auto divide-y divide-[#1e293b]">
+      <div className="flex-1 overflow-y-auto divide-y divide-line">
         {isLoading && (
           <div className="space-y-2 p-4">
             {Array.from({ length: 6 }).map((_, i) => (

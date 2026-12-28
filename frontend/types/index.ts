@@ -13,6 +13,8 @@ export interface Actor {
 }
 
 export interface Campaign {
+  report_title: string | null;
+  indicator_count: number | null;
   id: string;
   name: string;
   actor_id: string | null;
@@ -29,6 +31,10 @@ export interface Campaign {
 }
 
 export interface IOC {
+  sources: string[];
+  status: string;
+  expires_at: string;
+  effective_confidence: number;
   id: string;
   type: string;
   value: string;
@@ -43,6 +49,11 @@ export interface IOC {
 }
 
 export interface CVE {
+  priority: number | null;
+  reasons: Record<string, number>;
+  matches: string[];
+  exposure: string;
+  context: {epss: number | null; percentile: number | null; score_date: string | null; osv_found: boolean | null; osv_checked: string | null; packages: string[] | null} | null;
   id: string;
   cve_id: string;
   description: string | null;
@@ -60,6 +71,9 @@ export interface CVE {
 }
 
 export interface NewsArticle {
+  priority: number | null;
+  matches: string[];
+  topics: string[];
   id: string;
   title: string;
   url: string;
@@ -97,8 +111,8 @@ export interface DashboardSummary {
 
 export interface HeatmapPoint {
   country: string;
-  lat: number;
-  lon: number;
+  numeric: number;
+  examples: {id:string; name:string; source:string|null; date:string|null}[];
   count: number;
   label: string;
 }
@@ -115,18 +129,22 @@ export interface IOCSummary {
 
 export interface GraphNode {
   id: string;
-  type: "actor" | "campaign" | "ioc";
+  type: string;
   label: string;
   meta: Record<string, unknown>;
 }
 
 export interface GraphEdge {
+  confidence: number | null;
+  evidence: string;
+  observed_at: string | null;
   source: string;
   target: string;
   type: string;
 }
 
 export interface GraphData {
+  truncated: boolean;
   nodes: GraphNode[];
   edges: GraphEdge[];
 }
@@ -195,6 +213,10 @@ export interface TrendingAttack {
 }
 
 export interface Malware {
+  platforms: string[];
+  external_id: string | null;
+  techniques: number;
+  groups: number;
   id: string;
   name: string;
   aliases: string[];
@@ -219,4 +241,12 @@ export interface ReportCreate {
   campaign_ids?: string[];
   ioc_ids?: string[];
   cve_ids?: string[];
+}
+
+export interface Profile {
+  sector: string;
+  platform: string;
+  stack: string[];
+  priorities: string[];
+  technologies: string[];
 }
