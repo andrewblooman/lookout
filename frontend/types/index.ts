@@ -16,6 +16,7 @@ export interface TopActor extends Actor {
   mentions: number;
   article: { title: string; url: string; source_name: string | null; published_at: string } | null;
   crowdstrike_name: string | null;
+  apt_number: number | null;
 }
 
 export interface Campaign {

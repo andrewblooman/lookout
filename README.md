@@ -408,8 +408,8 @@ names for actors, so their profiles use linked campaigns and Malpedia.
 The CrowdStrike feed reads the public adversary page and its detail panels. It adds
 CrowdStrike's names, targets and a link to records matched by name or by the other
 vendors' names CrowdStrike lists. Published origins replace the country guessed from
-ATT&CK text. **Top actors** shows actors named in news from the last 30 days, then
-CrowdStrike's list (`GET /api/v1/actors/top`). News matches use names and unambiguous
+ATT&CK text. **Top actors** shows actors named in news from the last 30 days, one
+actor per APT number, then the rest of CrowdStrike's list (`GET /api/v1/actors/top`). News matches use names and unambiguous
 aliases and are leads only. **All actors A–Z** filters by first letter (`letter=A`).
 
 Campaigns come from the Wiz STIX feed and the Enterprise ATT&CK feed. Actors and
