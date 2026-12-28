@@ -1,6 +1,7 @@
 """Ingests a generic STIX 2.x bundle — maps intrusion-sets to actors, indicators to IOCs."""
 import logging
 import re
+from collections import defaultdict
 from datetime import datetime, timezone
 
 import httpx
@@ -8,7 +9,8 @@ from sqlalchemy import select
 from app.services.lifecycle import parse_timestamp, store_indicators
 
 from app.db.session import AsyncSessionLocal
-from app.models import Actor
+from app.models import Actor, Malware
+from app.services.ingest.campaign_store import EntityIndex, entity_link, store_campaigns
 from app.services.ioc_types import normalize_ioc_type
 
 logger = logging.getLogger(__name__)
@@ -41,6 +43,58 @@ def _sighting_dates(obj, now):
     if until and until <= now:
         return first, min(parse_timestamp(obj.get("modified")) or first or until, until)
     return first, now
+
+
+async def import_campaigns(db, objects, source):
+    """Import campaigns with their published actors, malware, tools and techniques."""
+    by_id = {o["id"]: o for o in objects if o.get("id") and not o.get("revoked")}
+    published = [o for o in by_id.values() if o.get("type") == "campaign" and o.get("name")]
+    if not published:
+        return 0
+    related = defaultdict(list)
+    for rel in by_id.values():
+        if rel.get("type") == "relationship" and rel.get("target_ref") in by_id:
+            related[rel.get("source_ref")].append(by_id[rel["target_ref"]])
+    actors = EntityIndex(db, Actor, (await db.scalars(select(Actor))).all())
+    malware = EntityIndex(db, Malware, (await db.scalars(select(Malware))).all())
+    records = []
+    for obj in published:
+        started = parse_timestamp(obj.get("first_seen")) or parse_timestamp(obj.get("created"))
+        links, tools, techniques, actor_ids = {}, set(), set(), []
+        for target in related[obj["id"]]:
+            kind, name = target["type"], (target.get("name") or "").strip()
+            if not name:
+                continue
+            if kind in ("threat-actor", "intrusion-set"):
+                if actor := actors.resolve(name, source):
+                    links[actor.id] = entity_link(actor, "actor", started)
+                    actor_ids.append(actor.id)
+            elif kind == "malware":
+                if family := malware.resolve(name, source):
+                    links[family.id] = entity_link(family, "malware", started)
+            elif kind == "tool":
+                tools.add(name)
+            elif kind == "attack-pattern":
+                techniques.add(name)
+        objective = (obj.get("objective") or "").strip()
+        records.append((obj["id"], dict(
+            name=obj["name"].strip(),
+            description=obj.get("description"),
+            campaign_type=objective if objective.casefold() not in ("", "none", "unknown") else None,
+            start_date=started,
+            end_date=parse_timestamp(obj.get("last_seen")),
+            # Leave joint attribution to the links instead of picking one actor.
+            actor_id=actor_ids[0] if len(set(actor_ids)) == 1 else None,
+        ), dict(
+            created=obj.get("created"),
+            modified=obj.get("modified"),
+            references=[{"title": r.get("source_name") or r["url"], "url": r["url"]}
+                        for r in obj.get("external_references", []) if r.get("url", "").startswith("https://")],
+            techniques=[{"code": None, "name": name} for name in sorted(techniques)],
+            tools=sorted(tools),
+            links=sorted(links.values(), key=lambda row: (row["kind"], row["name"])),
+        )))
+    return await store_campaigns(db, source, records)
 
 
 async def run_stix_generic_ingest(url: str, source_name: str = "stix", token: str | None = None) -> dict:
@@ -119,10 +173,11 @@ async def run_stix_generic_ingest(url: str, source_name: str = "stix", token: st
                     iocs_upserted += 1
 
         await store_indicators(db, batch)
+        campaigns = await import_campaigns(db, objects, source_name)
         await db.commit()
 
     logger.info(
-        "STIX generic ingest complete (%s): %d actors, %d IOCs",
-        source_name, actors_upserted, iocs_upserted,
+        "STIX generic ingest complete (%s): %d actors, %d IOCs, %d campaigns",
+        source_name, actors_upserted, iocs_upserted, campaigns,
     )
-    return {"actors_upserted": actors_upserted, "iocs_upserted": iocs_upserted}
+    return {"actors_upserted": actors_upserted, "iocs_upserted": iocs_upserted, "campaigns_upserted": campaigns}
