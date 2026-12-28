@@ -15,6 +15,10 @@ export interface Actor {
 export interface Campaign {
   report_title: string | null;
   indicator_count: number | null;
+  technique_count: number;
+  actors: string[];
+  malware: string[];
+  last_activity: string | null;
   id: string;
   name: string;
   actor_id: string | null;

@@ -8,7 +8,7 @@
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ed?logo=docker&logoColor=white)
 ![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)
 
-A threat intelligence platform that collects, correlates, and presents cyber threat data from CISA KEV, RSS news feeds, MITRE ATT&CK, Malpedia, and seed data. Built for analyst-friendly triage and threat hunting.
+A threat intelligence platform that collects, correlates, and presents cyber threat data from CISA KEV, RSS news feeds, MITRE ATT&CK, Malpedia, and the Wiz Cloud Threat Landscape. Built for analyst-friendly triage and threat hunting.
 
 ![Dashboard](docs/images/image.png)
 ---
@@ -16,10 +16,10 @@ A threat intelligence platform that collects, correlates, and presents cyber thr
 ## Features
 
 - **Dashboard** — organisation and global views, country heatmap, priority queues and article activity
-- **APTs** — 44 seeded threat actors with MITRE ATT&CK IDs, aliases, country attribution, motivation, and campaign links
-- **Campaigns** — 9 attributed campaigns explicitly linked to their responsible actor and associated IOCs
+- **APTs** — threat actors from MITRE ATT&CK, Malpedia and Wiz with MITRE ATT&CK IDs, aliases, country attribution, motivation, and campaign links
+- **Campaigns** — split view of Wiz and MITRE ATT&CK campaigns with published links to actors, malware, tools and techniques
 - **IOCs** — indicators of compromise with per-type summary widgets, confidence scoring, actor/campaign attribution, and full-text search
-- **CVEs** — 80 seeded vulnerabilities (2017–2024) with CVSS scores, CISA KEV status, and due dates; enriched further by live CISA KEV and NVD feeds
+- **CVEs** — vulnerabilities from CISA KEV and NVD with CVSS scores, KEV status, and due dates
 - **News** — RSS-ingested articles with extracted actor, CVE, and malware entity tags
 - **Feeds** — full CRUD management of ingest feeds with encrypted API token storage
 
@@ -58,19 +58,20 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
 > **Note:** The two compose files are intentional — `docker-compose.yml` is the base service definition, `docker-compose.dev.yml` overlays hot-reload volume mounts and dev Dockerfiles. See [Docker Compose docs on multiple files](https://docs.docker.com/compose/multiple-compose-files/merge/).
 
-To reset the database and re-run seed data:
+To reset the database and import everything again:
 ```bash
 docker compose down -v && docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 ```
 
 ---
 
-## Seed data
+## Initial data
 
-On first startup (empty `actors` table), the app seeds realistic threat intel covering:
+New installs start with the default feeds and no sample records. All
+intelligence comes from those feeds, which run on startup and then on their
+own polling intervals. Pages stay empty until the first imports finish.
 
-| Entity    | Count | Notes |
-|-----------|-------|-------|
+-----------|-------|-------|
 | Actors    | 44    | Russian, Chinese, NK, Iranian, criminal/RaaS, and other state APTs |
 | Campaigns | 9     | Each explicitly attributed to an actor with IOC links |
 | IOCs      | 29    | IPs, domains, hashes, URLs — each linked to the correct actor and campaign |
@@ -132,7 +133,7 @@ lookout/
 │       ├── models/          # SQLAlchemy ORM models
 │       ├── schemas/         # Pydantic v2 request/response schemas
 │       ├── services/
-│       │   ├── ingest/      # Per-feed ingest handlers + seed.py
+│       │   ├── ingest/      # Per-feed ingest handlers + default feeds
 │       │   ├── cache.py     # Redis helpers
 │       │   └── token.py     # Fernet token encryption
 │       └── core/
@@ -152,15 +153,13 @@ lookout/
 
 ## Relationship model
 
-Actors, campaigns, and IOCs are explicitly linked in the seed data and maintained through ingest:
+Links between actors, campaigns, malware and IOCs come from the sources that publish them:
 
 ```
 Actor ──attributed-to──▶ Campaign ──contains──▶ IOC
   │                          │
   └──mitre_group_id          └──target_sectors / target_regions
 ```
-
-Example: **Team PCP** → **Operation CanisterWorm** → CanisterWorm hash + C2 IPs + malicious npm domains
 
 ---
 
@@ -219,7 +218,7 @@ preserve existing attribution when another feed already owns an indicator.
 
 ### CVE prioritisation
 
-FIRST EPSS and OSV use public data without API keys. New installs seed both
+FIRST EPSS and OSV use public data without API keys. New installs add both
 feeds. Existing installations can add them in Settings → Feeds.
 
 | Type | URL |
@@ -317,8 +316,8 @@ largest country count in the current view. Dot locations are country centroids.
   layer also requires active status. Time filters check the campaign date
   range. These targets do not establish actual victimisation.
 
-Unknown locations are counted separately. The views include any seed records
-in the database. The API is `GET /api/v1/dashboard/heatmap` with `layer` set to
+Unknown locations are counted separately. Wiz and MITRE campaigns do not publish
+target countries, so the campaign layers can be empty. The API is `GET /api/v1/dashboard/heatmap` with `layer` set to
 `actors`, `targets`, `active` or `infrastructure` and `days` set to 0, 1, 7 or 30.
 
 #### Country database installation and refresh
@@ -396,8 +395,18 @@ Database tests use transactions that roll back.
 The Enterprise ATT&CK feed imports malware families, supported platforms,
 source references, techniques and explicit group-to-malware relationships.
 Actor and malware pages link to each other and to a focused knowledge graph.
-Use the search box for names, aliases or ATT&CK IDs. The catalogue prefers a
-MITRE record over a seed record of the same name, retaining older links.
+Use the search box for names, aliases or ATT&CK IDs.
+
+Campaigns come from the Wiz STIX feed and the Enterprise ATT&CK feed. Actors and
+malware match existing records by name or a unique alias, ignoring case and
+punctuation. Unmatched names become new records with source `wiz`. Wiz dates are
+report dates and Wiz technique names are not ATT&CK mappings. Neither source
+states whether a campaign is still active. The list hides entries with only a
+title and link. Use **Show archive reports** to include them. The API equivalent
+is `include_sparse=true` on `GET /api/v1/campaigns`.
+The graph counts campaigns by start or report date for the last 12 months, or
+the period selected in the list, and follows the other list filters. Its API is
+`GET /api/v1/campaigns/trend`.
 
 The CyberMonitor campaign feed enriches matching archive entries with source
 folders and report titles. When an archive provides supported STIX JSON,

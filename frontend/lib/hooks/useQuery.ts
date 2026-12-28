@@ -1,4 +1,4 @@
-import { useQuery as useTanQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery as useTanQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type {
   Actor, Campaign, IOC, CVE, NewsArticle, Feed,
@@ -41,6 +41,26 @@ export const useCampaigns = (params?: Record<string, string | number>) =>
       const qs = params ? "?" + new URLSearchParams(params as Record<string, string>).toString() : "";
       return api.get(`/api/v1/campaigns${qs}`);
     },
+  });
+
+export const useCampaignPages = (params: Record<string, string>) =>
+  useInfiniteQuery({
+    queryKey: ["campaigns", "pages", params],
+    queryFn: ({ pageParam }) => api.get<Paginated<Campaign> & { sparse: number }>(
+      "/api/v1/campaigns?" + new URLSearchParams({ ...params, limit: "40", skip: String(pageParam) })),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((n, page) => n + page.items.length, 0);
+      return last.items.length && loaded < last.total ? loaded : undefined;
+    },
+    placeholderData: keepPreviousData,
+  });
+
+export const useCampaignTrend = (params: Record<string, string>) =>
+  useTanQuery<{ month: string; count: number }[]>({
+    queryKey: ["campaigns", "trend", params],
+    queryFn: () => api.get("/api/v1/campaigns/trend?" + new URLSearchParams(params)),
+    placeholderData: keepPreviousData,
   });
 
 // IOCs
