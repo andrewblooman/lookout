@@ -14,7 +14,7 @@ from sqlalchemy.dialects.postgresql import CIDR, INET
 
 from app.models import CVE, IOC, Feed
 from app.models.cve import CVEContext
-from app.services.indicators.normalise import HASH_LENGTHS, Invalid, normalise, registrable
+from app.services.indicators.normalise import CERT_SHA1, HASH_LENGTHS, Invalid, normalise, registrable
 from app.services.ioc_types import equivalent_ioc_types
 from app.services.lifecycle import columns, present
 
@@ -114,6 +114,8 @@ def parse(raw: str) -> Query:
         kind = next(k for k, n in HASH_LENGTHS.items() if n == len(lowered))
         query.type, query.value = kind, lowered
         query.exact = [(t, lowered, "exact") for t in equivalent_ioc_types(kind)]
+        if kind == "hash-sha1":  # forty hex digits may also be a certificate fingerprint
+            query.exact.append((CERT_SHA1, lowered, "exact"))
         return query
     try:
         query.type, text = _kind(text)
@@ -163,6 +165,13 @@ def _reasons(query: Query, ioc: IOC) -> list[str]:
         elif ioc.type == "cidr" and address in ip_network(ioc.value):
             reasons.append("netblock")
     return reasons
+
+
+def _licence(provider_name: str) -> str:
+    from app.services.ingest.registry import SOURCE_LICENCE
+    from app.services.lifecycle import provider
+    by_provider = {provider(source): status for source, status in SOURCE_LICENCE.items()}
+    return by_provider.get(provider_name, "unknown")
 
 
 def _shared(item) -> str | None:
@@ -249,7 +258,10 @@ async def lookup(db, values: list[str], include_expired: bool = False) -> dict:
             item = items[ioc.id]
             if not reasons or (item.status == "expired" and not include_expired):
                 continue
+            licences = {_licence(name) for name in item.sources}
             matches.append(dict(id=item.id, type=item.type, value=item.value, match=reasons[0], status=item.status,
+                                licence="assumed" if "assumed" in licences else "cleared" if licences == {"cleared"}
+                                else "unknown",
                                 effective_confidence=item.effective_confidence, sources=item.sources,
                                 threat_types=item.threat_types, families=item.families, actors=item.actors,
                                 campaigns=item.campaigns, shared_infrastructure=_shared(item), tags=item.tags,
@@ -267,6 +279,8 @@ async def lookup(db, values: list[str], include_expired: bool = False) -> dict:
             actors=merged("actors"), campaigns=merged("campaigns"),
             shared_infrastructure=sorted({m["shared_infrastructure"] for m in listed if m["shared_infrastructure"]}),
             analyst_decisions=sorted({m["status"] for m in matches if m["status"] in ANALYST}),
+            # Some of the listing sources were enabled without confirmed licence terms.
+            licence_assumed=any(m["licence"] == "assumed" for m in listed),
             matches=matches,
         ))
     return dict(results=results, store=await store_health(db), notes=NOTES)

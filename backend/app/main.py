@@ -25,6 +25,8 @@ async def lifespan(app: FastAPI):
     from app.core.scheduler import start_scheduler, run_all_feeds
 
     await ensure_default_feeds()
+    from app.services.ingest.licences import enforce
+    await enforce()
     if settings.run_scheduler:
         start_scheduler()
         asyncio.create_task(run_all_feeds())

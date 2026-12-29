@@ -20,7 +20,9 @@ class FeedOutcome:
 
 def feed_due(feed, now, attempted=None):
     from app.core.config import settings
-    interval = timedelta(hours=max(1, feed.poll_interval_hours))
+    from app.services.ingest.registry import FEED_TYPES
+    kind = FEED_TYPES.get(getattr(feed, "feed_type", None))
+    interval = timedelta(hours=max(1, feed.poll_interval_hours, kind.min_interval_hours if kind else 1))
     # Attempts are recorded after the tick that started them, so an exact comparison
     # would always miss the matching tick and wait for the one after it.
     tolerance = min(interval, timedelta(hours=settings.ingest_interval_hours)) / 2
@@ -87,6 +89,13 @@ async def run_feed(feed) -> FeedOutcome:
     from app.models import Feed
     from app.services.indicators.quality import RunStats, current_stats
 
+    from app.services.ingest.registry import FEED_TYPES, licence_of
+    if licence_of(feed.feed_type) == "denied":
+        kind = FEED_TYPES.get(feed.feed_type)
+        message = "Not fetched: the licence registry denies this feed. " + (kind.licence.note if kind else "")
+        await _record_feed_result(feed.id, last_error=message[:500])
+        return FeedOutcome(feed.name, "failed", error=message)
+
     async with engine.connect() as lock:
         key = "feed:" + str(feed.id)
         if not await lock.scalar(text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": key}):
@@ -118,10 +127,16 @@ async def run_feed(feed) -> FeedOutcome:
 async def run_all_feeds(force=False, names: list[str] | None = None) -> list[FeedOutcome]:
     from app.db.session import AsyncSessionLocal
     from app.models import Feed
+    from app.services.ingest.licences import enforce
+    from app.services.ingest.registry import licence_of
 
+    await enforce()
     async with AsyncSessionLocal() as db:
         query = select(Feed).where(Feed.name.in_(names)) if names else select(Feed).where(Feed.enabled == True)  # noqa: E712
         feeds = (await db.execute(query)).scalars().all()
+    if not names:
+        # Denied feeds are never fetched, whatever their switch says. Asked for by name, they report why.
+        feeds = [f for f in feeds if licence_of(f.feed_type) != "denied"]
 
     # Warninglists first: indicator feeds refuse to store anything without them.
     # These match actors against earlier records, so ATT&CK goes first. Enrichment runs last.

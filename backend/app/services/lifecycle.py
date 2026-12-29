@@ -7,8 +7,11 @@ from app.models.ioc import IOC, IOCReview, IOCSource
 from app.schemas.ioc import IOCOut
 from app.services.ioc_types import normalize_ioc_type
 
-DAYS = {"ip": 30, "ip:port": 30, "url": 30, "domain": 90}
-observed = func.coalesce(IOC.last_seen, IOC.first_seen, IOC.created_at)
+DAYS = {"ip": 30, "ip:port": 30, "url": 30, "domain": 90, "cidr": 30}
+# Expiry runs from the last time a feed listed the indicator. Provider dates are the fallback
+# for records stored before listings were tracked.
+observed = func.coalesce(IOC.last_listed_at, IOC.last_seen, IOC.first_seen, IOC.created_at)
+provider_observed = func.coalesce(IOC.last_seen, IOC.first_seen, IOC.created_at)
 lifetime = case(DAYS, value=IOC.type, else_=365)
 expiry = observed + lifetime * literal(timedelta(days=1))
 fraction = func.greatest(0.0, func.extract("epoch", func.now() - observed) / (86400.0 * lifetime))
@@ -91,11 +94,12 @@ async def store_indicators(db, rows):
         return 0
     by_key = merge_sightings(rows)
     stmt = insert(IOC).values([{**{k: v for k, v in row.items() if k not in CONTEXT_FIELDS},
-                                "network": row["value"] if row["type"] == "cidr" else None}
+                                "network": row["value"] if row["type"] == "cidr" else None,
+                                "last_listed_at": func.now()}
                                for row in by_key.values()])
     incoming = stmt.excluded
     same = IOC.source.is_not_distinct_from(incoming.source)
-    newer = func.coalesce(incoming.last_seen, incoming.first_seen, incoming.created_at) >= observed
+    newer = func.coalesce(incoming.last_seen, incoming.first_seen, incoming.created_at) >= provider_observed
     stmt = stmt.on_conflict_do_update(
         constraint="uq_ioc_type_value",
         set_={
@@ -104,6 +108,7 @@ async def store_indicators(db, rows):
             "last_seen": func.greatest(IOC.last_seen, incoming.last_seen, IOC.first_seen, incoming.first_seen),
             "confidence": case((same & newer, incoming.confidence), else_=IOC.confidence),
             "tags": case((same & newer, incoming.tags), else_=IOC.tags),
+            "last_listed_at": func.now(),
         }).returning(IOC.id, IOC.type, IOC.value)
     records = []
     for uid, kind, value in await db.execute(stmt):

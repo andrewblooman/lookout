@@ -16,9 +16,11 @@ _SUFFIXES = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
 _LABEL = re.compile(r"^(?!-)[a-z0-9_-]{1,63}(?<!-)$")
 _HEX = re.compile(r"^[0-9a-f]+$")
 HASH_LENGTHS = {"hash-md5": 32, "hash-sha1": 40, "hash-sha256": 64}
+# SHA-1 fingerprint of an X.509 certificate (abuse.ch SSLBL, MISP x509-fingerprint-sha1).
+CERT_SHA1 = "cert-sha1"
 # Shorter prefixes than these would match a large share of the internet.
 _MIN_PREFIX = {4: 8, 6: 16}
-TYPES = ("ip", "ip:port", "cidr", "domain", "url", *HASH_LENGTHS)
+TYPES = ("ip", "ip:port", "cidr", "domain", "url", *HASH_LENGTHS, CERT_SHA1)
 
 
 class Invalid(ValueError):
@@ -110,8 +112,8 @@ def url(text: str) -> str:
 
 
 def file_hash(kind: str, text: str) -> str:
-    value = text.strip().lower()
-    if len(value) != HASH_LENGTHS[kind] or not _HEX.match(value):
+    value = text.strip().lower().replace(":", "") if kind == CERT_SHA1 else text.strip().lower()
+    if len(value) != HASH_LENGTHS.get(kind, 40) or not _HEX.match(value):
         raise Invalid(f"invalid_{kind}")
     return value
 
@@ -131,7 +133,7 @@ def normalise(kind: str, value: str) -> tuple[str, str]:
         return kind, domain(value)
     if kind == "url":
         return kind, url(value)
-    if kind in HASH_LENGTHS:
+    if kind in HASH_LENGTHS or kind == CERT_SHA1:
         return kind, file_hash(kind, value)
     raise Invalid("unsupported_type")
 

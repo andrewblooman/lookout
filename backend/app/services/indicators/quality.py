@@ -34,6 +34,8 @@ def _strings(values) -> list[str]:
 
 def qualify(rows: list[dict], lists: Lists, stats: RunStats | None = None) -> list[dict]:
     """Canonicalise, filter and score provider rows. Returns the rows to store."""
+    from app.services.ingest.registry import SOURCE_LICENCE as licences
+
     stats = stats if stats is not None else RunStats()
     kept = []
     for row in rows:
@@ -48,6 +50,8 @@ def qualify(rows: list[dict], lists: Lists, stats: RunStats | None = None) -> li
             stats.dropped[f"warninglist:{suppressed}"] += 1
             continue
         tags = _strings(row.get("tags"))[:10]
+        if licences.get(row["source"]) == "assumed":
+            tags.append("licence:assumed")
         confidence = policy.score(row["source"], row.get("confidence"))
         if shared:
             tags.append(f"shared-infra:{shared}")

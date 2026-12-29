@@ -35,6 +35,7 @@ _LEGACY_COLUMNS = [
     "ALTER TABLE feeds ADD COLUMN IF NOT EXISTS last_attempt_at timestamptz",
     "ALTER TABLE iocs ADD COLUMN IF NOT EXISTS network cidr",
     "CREATE INDEX IF NOT EXISTS ix_iocs_network ON iocs USING gist (network inet_ops)",
+    "ALTER TABLE iocs ADD COLUMN IF NOT EXISTS last_listed_at timestamptz",
 ]
 
 
