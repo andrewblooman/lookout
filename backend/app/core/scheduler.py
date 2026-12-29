@@ -1,17 +1,21 @@
 import logging
-import threading
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from redis.exceptions import RedisError
-from app.services.cache import cache_get, cache_set
-from sqlalchemy import select
+from sqlalchemy import select, text, update
 
 logger = logging.getLogger(__name__)
 _scheduler = AsyncIOScheduler()
 _UNSET = object()
-_running_feeds: set = set()
-_running_feeds_lock = threading.Lock()
+
+
+@dataclass
+class FeedOutcome:
+    name: str
+    status: str  # "ok", "failed" or "skipped" (another process is running it)
+    error: str | None = None
+    stats: dict | None = None
 
 
 def feed_due(feed, now, attempted=None):
@@ -20,6 +24,7 @@ def feed_due(feed, now, attempted=None):
     # Attempts are recorded after the tick that started them, so an exact comparison
     # would always miss the matching tick and wait for the one after it.
     tolerance = min(interval, timedelta(hours=settings.ingest_interval_hours)) / 2
+    attempted = attempted or getattr(feed, "last_attempt_at", None)
     last = max((t for t in (attempted, feed.last_ingested_at) if t), default=None)
     return last is None or now - last >= interval - tolerance
 
@@ -76,57 +81,58 @@ async def _record_feed_result(feed_id, *, last_ingested_at=_UNSET, last_error: s
         await db.commit()
 
 
-async def run_feed(feed):
-    with _running_feeds_lock:
-        if feed.id in _running_feeds:
-            logger.warning("Feed %s already running, skipping duplicate invocation", feed.name)
-            return
-        _running_feeds.add(feed.id)
-    try:
+async def run_feed(feed) -> FeedOutcome:
+    """Run one feed. A Postgres advisory lock stops two processes (API scheduler, ingest CLI) running it at once."""
+    from app.db.session import engine
+    from app.models import Feed
+    from app.services.indicators.quality import RunStats, current_stats
+
+    async with engine.connect() as lock:
+        key = "feed:" + str(feed.id)
+        if not await lock.scalar(text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": key}):
+            logger.warning("Feed %s is already running elsewhere, skipping", feed.name)
+            return FeedOutcome(feed.name, "skipped")
         try:
-            await cache_set(f"feed:attempt:{feed.id}", datetime.now(timezone.utc).isoformat(),
-                            ttl=max(1, feed.poll_interval_hours) * 3600)
-        except RedisError:
-            logger.warning("Could not cache feed attempt")
-        from app.services.indicators.quality import RunStats, current_stats
-        stats = RunStats()
-        reset = current_stats.set(stats)
-        try:
-            await _dispatch_feed(feed)
+            await lock.execute(update(Feed).where(Feed.id == feed.id).values(last_attempt_at=datetime.now(timezone.utc)))
+            await lock.commit()
+            stats = RunStats()
+            reset = current_stats.set(stats)
+            try:
+                await _dispatch_feed(feed)
+            finally:
+                current_stats.reset(reset)
+            summary = stats.as_dict() if stats.received else None
+            await _record_feed_result(feed.id, last_ingested_at=datetime.now(timezone.utc), last_error=None,
+                                      stats=summary)
+            return FeedOutcome(feed.name, "ok", stats=summary)
+        except Exception as exc:
+            message = redact(str(exc), feed) or type(exc).__name__
+            logger.error("Ingest failed for feed %s: %s", feed.name, message)
+            await _record_feed_result(feed.id, last_error=message[:500])
+            return FeedOutcome(feed.name, "failed", error=message)
         finally:
-            current_stats.reset(reset)
-        await _record_feed_result(feed.id, last_ingested_at=datetime.now(timezone.utc), last_error=None,
-                                  stats=stats.as_dict() if stats.received else None)
-    except Exception as exc:
-        message = redact(str(exc), feed)
-        logger.error("Ingest failed for feed %s: %s", feed.name, message)
-        await _record_feed_result(feed.id, last_error=message[:500])
-    finally:
-        with _running_feeds_lock:
-            _running_feeds.discard(feed.id)
+            await lock.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": key})
+            await lock.commit()
 
 
-async def run_all_feeds(force=False):
+async def run_all_feeds(force=False, names: list[str] | None = None) -> list[FeedOutcome]:
     from app.db.session import AsyncSessionLocal
     from app.models import Feed
 
     async with AsyncSessionLocal() as db:
-        result = await db.execute(select(Feed).where(Feed.enabled == True))  # noqa: E712
-        feeds = result.scalars().all()
+        query = select(Feed).where(Feed.name.in_(names)) if names else select(Feed).where(Feed.enabled == True)  # noqa: E712
+        feeds = (await db.execute(query)).scalars().all()
 
-    # These match actors against earlier records, so ATT&CK goes first. Enrichment runs last.
     # Warninglists first: indicator feeds refuse to store anything without them.
+    # These match actors against earlier records, so ATT&CK goes first. Enrichment runs last.
     feeds.sort(key=lambda f: {"misp_warninglists": -1, "malpedia": 1, "crowdstrike": 2, "wiz_stix": 3,
                               "first_epss": 4, "osv": 5}.get(f.feed_type, 0))
+    outcomes = []
     for feed in feeds:
-        if not force:
-            try:
-                last = await cache_get(f"feed:attempt:{feed.id}")
-            except RedisError:
-                last = None
-            if not feed_due(feed, datetime.now(timezone.utc), datetime.fromisoformat(last) if last else None):
-                continue
-        await run_feed(feed)
+        if not force and not feed_due(feed, datetime.now(timezone.utc)):
+            continue
+        outcomes.append(await run_feed(feed))
+    return outcomes
 
 
 def start_scheduler():
