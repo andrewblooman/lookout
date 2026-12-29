@@ -6,17 +6,31 @@ from sqlalchemy import func, select, update
 from app.db.session import AsyncSessionLocal
 from app.models import Feed
 from app.services.ingest.context import EPSS, OSV
+from app.services.indicators.warninglists import BASE as WARNINGLISTS
 
 logger = logging.getLogger(__name__)
 
 
 # Defaults that used to be fetched over plain http. Feeds are https only now.
-_UPGRADED = {"http://cybercrime-tracker.net/rss.xml": "https://cybercrime-tracker.net/rss.xml"}
+# Defaults whose address changed. URLhaus exports moved behind an Auth-Key on 21 October 2026.
+_UPGRADED = {
+    "http://cybercrime-tracker.net/rss.xml": "https://cybercrime-tracker.net/rss.xml",
+    "https://urlhaus.abuse.ch/downloads/csv_recent/": "https://urlhaus-api.abuse.ch/v2/files/exports/recent.csv",
+}
+
+
+def _warninglists_feed() -> Feed:
+    # Indicator feeds store nothing until these lists are loaded, so the feed always exists.
+    return Feed(name="MISP Warninglists", feed_type="misp_warninglists", url=WARNINGLISTS,
+                enabled=True, poll_interval_hours=24)
 
 
 async def ensure_default_feeds() -> None:
     async with AsyncSessionLocal() as db:
-        if await db.scalar(select(func.count()).select_from(Feed)):
+        if not await db.scalar(select(func.count()).select_from(Feed).where(Feed.feed_type == "misp_warninglists")):
+            db.add(_warninglists_feed())
+            await db.flush()
+        if await db.scalar(select(func.count()).select_from(Feed).where(Feed.feed_type != "misp_warninglists")):
             for old, new in _UPGRADED.items():
                 await db.execute(update(Feed).where(Feed.url == old).values(url=new))
             await db.commit()
@@ -77,10 +91,11 @@ async def ensure_default_feeds() -> None:
             ),
             # --- IOC feeds ---
             Feed(
+                # Needs a free abuse.ch Auth-Key (https://auth.abuse.ch/).
                 name="Abuse.ch URLhaus IOCs",
                 feed_type="urlhaus_iocs",
-                url="https://urlhaus.abuse.ch/downloads/csv_recent/",
-                enabled=True,
+                url="https://urlhaus-api.abuse.ch/v2/files/exports/recent.csv",
+                enabled=False,
                 poll_interval_hours=6,
             ),
             Feed(

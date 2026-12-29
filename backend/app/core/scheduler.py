@@ -24,6 +24,19 @@ def feed_due(feed, now, attempted=None):
     return last is None or now - last >= interval - tolerance
 
 
+def redact(message: str, feed) -> str:
+    """Errors can quote the request URL, and some providers take the key in the URL."""
+    try:
+        token = decrypt_feed_token(feed)
+    except Exception:
+        return message
+    if token:
+        from urllib.parse import quote, quote_plus
+        for form in sorted({token, quote(token, safe=""), quote(token), quote_plus(token)}, key=len, reverse=True):
+            message = message.replace(form, "[redacted]")
+    return message
+
+
 def decrypt_feed_token(feed) -> str | None:
     if not feed.api_token_encrypted:
         return None
@@ -44,7 +57,7 @@ async def _dispatch_feed(feed):
     await kind.run(feed, decrypt_feed_token(feed))
 
 
-async def _record_feed_result(feed_id, *, last_ingested_at=_UNSET, last_error: str | None = None):
+async def _record_feed_result(feed_id, *, last_ingested_at=_UNSET, last_error: str | None = None, stats=_UNSET):
     from app.db.session import AsyncSessionLocal
     from app.models import Feed
 
@@ -57,6 +70,8 @@ async def _record_feed_result(feed_id, *, last_ingested_at=_UNSET, last_error: s
 
         if last_ingested_at is not _UNSET:
             feed.last_ingested_at = last_ingested_at
+        if stats is not _UNSET:
+            feed.last_run_stats = stats
         feed.last_error = last_error
         await db.commit()
 
@@ -73,11 +88,19 @@ async def run_feed(feed):
                             ttl=max(1, feed.poll_interval_hours) * 3600)
         except RedisError:
             logger.warning("Could not cache feed attempt")
-        await _dispatch_feed(feed)
-        await _record_feed_result(feed.id, last_ingested_at=datetime.now(timezone.utc), last_error=None)
+        from app.services.indicators.quality import RunStats, current_stats
+        stats = RunStats()
+        reset = current_stats.set(stats)
+        try:
+            await _dispatch_feed(feed)
+        finally:
+            current_stats.reset(reset)
+        await _record_feed_result(feed.id, last_ingested_at=datetime.now(timezone.utc), last_error=None,
+                                  stats=stats.as_dict() if stats.received else None)
     except Exception as exc:
-        logger.error("Ingest failed for feed %s: %s", feed.name, exc)
-        await _record_feed_result(feed.id, last_error=str(exc)[:500])
+        message = redact(str(exc), feed)
+        logger.error("Ingest failed for feed %s: %s", feed.name, message)
+        await _record_feed_result(feed.id, last_error=message[:500])
     finally:
         with _running_feeds_lock:
             _running_feeds.discard(feed.id)
@@ -92,7 +115,9 @@ async def run_all_feeds(force=False):
         feeds = result.scalars().all()
 
     # These match actors against earlier records, so ATT&CK goes first. Enrichment runs last.
-    feeds.sort(key=lambda f: {"malpedia": 1, "crowdstrike": 2, "wiz_stix": 3, "first_epss": 4, "osv": 5}.get(f.feed_type, 0))
+    # Warninglists first: indicator feeds refuse to store anything without them.
+    feeds.sort(key=lambda f: {"misp_warninglists": -1, "malpedia": 1, "crowdstrike": 2, "wiz_stix": 3,
+                              "first_epss": 4, "osv": 5}.get(f.feed_type, 0))
     for feed in feeds:
         if not force:
             try:

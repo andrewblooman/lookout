@@ -12,7 +12,9 @@ import httpx
 from app.services.ingest.abuseipdb import URL as ABUSEIPDB
 from app.services.ingest.context import EPSS, OSV
 from app.services.ingest.shodan_feed import API_URL as SHODAN
+from app.services.ingest.urlhaus_csv import EXPORT as URLHAUS_EXPORT
 from app.services.ingest.urlhaus_api import PAYLOADS as URLHAUS_PAYLOADS, THREATFOX, URLS as URLHAUS_URLS
+from app.services.indicators.warninglists import BASE as WARNINGLISTS
 from app.services.net import UnsafeURL
 
 
@@ -23,6 +25,11 @@ class FeedType:
     urls: tuple[str, ...] = ()
     hosts: tuple[str, ...] = ()
     token: str | None = None  # None, "optional" or "required"
+
+
+async def _warninglists(feed, token):
+    from app.services.indicators.warninglists import refresh
+    return await refresh(feed.url)
 
 
 async def _cisa(feed, token):
@@ -47,7 +54,7 @@ async def _rss(feed, token):
 
 async def _urlhaus_csv(feed, token):
     from app.services.ingest.urlhaus_csv import run_urlhaus_csv_ingest
-    return await run_urlhaus_csv_ingest(feed.url)
+    return await run_urlhaus_csv_ingest(feed.url, token=token)
 
 
 async def _threatfox(feed, token):
@@ -111,11 +118,12 @@ OTX_HOST = "otx.alienvault.com"
 WIZ_HOST = "www.wiz.io"
 
 FEED_TYPES: dict[str, FeedType] = {
+    "misp_warninglists": FeedType("MISP warninglists", _warninglists, urls=(WARNINGLISTS,)),
     "cisa_kev": FeedType("CISA KEV", _cisa),
     "first_epss": FeedType("FIRST EPSS", _epss, urls=(EPSS,)),
     "osv": FeedType("OSV", _osv, urls=(OSV,)),
     "rss": FeedType("RSS", _rss),
-    "urlhaus_iocs": FeedType("URLhaus IOCs", _urlhaus_csv),
+    "urlhaus_iocs": FeedType("URLhaus IOCs", _urlhaus_csv, urls=(URLHAUS_EXPORT,), token="required"),
     "threatfox": FeedType("ThreatFox", _threatfox, urls=(THREATFOX,), token="required"),
     "urlhaus_api": FeedType("URLhaus API", _urlhaus_api, urls=(URLHAUS_URLS, URLHAUS_PAYLOADS), token="required"),
     "mitre_attack": FeedType("MITRE ATT&CK", _mitre),

@@ -53,7 +53,7 @@ def _parse_date(entry) -> datetime | None:
 async def run_rss_ingest(url: str, source_name: str) -> dict:
     logger.info("Starting RSS ingest from %s", url)
     async with fetch_client(timeout=30) as client:
-        resp = await fetch(client, url, headers={"User-Agent": "Lookout-ThreatIntel/1.0"})
+        resp = await fetch(client, url, headers={"User-Agent": "Lookout-ThreatIntel/1.0"}, expect="xml")
         content = resp.text
 
     feed = feedparser.parse(content)

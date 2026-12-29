@@ -59,7 +59,8 @@ export default function IOCsPage() {
   const { data, isLoading } = useIOCs({
     limit,
     skip: page * limit,
-    ...(q ? { q } : {}),
+    // The server searches substrings of three characters or more.
+    ...(q.trim().length >= 3 ? { q: q.trim() } : {}),
     ...(state ? { state } : {}),
     ...(multi ? { corroborated: "true" } : {}),
     ...(type ? { type } : {}),
@@ -186,6 +187,9 @@ export default function IOCsPage() {
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex flex-wrap gap-1">
+                    {[...ioc.threat_types, ...ioc.families, ...ioc.actors].slice(0, 3).map((name) => (
+                      <span key={name} className="text-xs px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-300">{name}</span>
+                    ))}
                     {ioc.tags.slice(0, 3).map((tag) => (
                       <span key={tag} className="text-xs px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-400">{tag}</span>
                     ))}

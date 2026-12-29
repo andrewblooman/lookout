@@ -1,0 +1,23 @@
+{
+  "query_status": "ok",
+  "data": [
+    {"ioc": "45.137.21.9:8443", "ioc_type": "ip:port", "threat_type": "botnet_cc", "malware_printable": "Cobalt Strike",
+     "confidence_level": 100, "first_seen": "2026-12-20 10:00:00 UTC", "last_seen": null, "tags": ["CobaltStrike", "c2"]},
+    {"ioc": "192.168.10.4:443", "ioc_type": "ip:port", "threat_type": "botnet_cc", "malware_printable": "AsyncRAT",
+     "confidence_level": 75, "first_seen": "2026-12-20 10:00:00 UTC", "last_seen": null, "tags": null},
+    {"ioc": "3.0.12.77:443", "ioc_type": "ip:port", "threat_type": "botnet_cc", "malware_printable": "Sliver",
+     "confidence_level": 90, "first_seen": "2026-12-20 10:00:00 UTC", "last_seen": null, "tags": ["sliver"]},
+    {"ioc": "dropbox.com", "ioc_type": "domain", "threat_type": "payload_delivery", "malware_printable": "Unknown malware",
+     "confidence_level": 50, "first_seen": "2026-12-20 10:00:00 UTC", "last_seen": null, "tags": null},
+    {"ioc": "Update-Check.Example-Bad.net.", "ioc_type": "domain", "threat_type": "botnet_cc", "malware_printable": "Lumma Stealer",
+     "confidence_level": 100, "first_seen": "2026-12-20 10:00:00 UTC", "last_seen": null, "tags": ["LummaStealer"]},
+    {"ioc": "d41d8cd98f00b204e9800998ecf8427", "ioc_type": "md5_hash", "threat_type": "payload", "malware_printable": "Emotet",
+     "confidence_level": 100, "first_seen": "2026-12-20 10:00:00 UTC", "last_seen": null, "tags": null},
+    {"ioc": "ZZ3B0C442298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B8", "ioc_type": "sha256_hash", "threat_type": "payload",
+     "malware_printable": "Emotet", "confidence_level": 100, "first_seen": "2026-12-20 10:00:00 UTC", "last_seen": null, "tags": null},
+    {"ioc": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B856", "ioc_type": "sha256_hash", "threat_type": "payload",
+     "malware_printable": "Emotet", "confidence_level": 100, "first_seen": "2026-12-20 10:00:00 UTC", "last_seen": null, "tags": null},
+    {"ioc": "https://8.8.8.8/dns-query", "ioc_type": "url", "threat_type": "payload_delivery", "malware_printable": "Unknown malware",
+     "confidence_level": 50, "first_seen": "2026-12-20 10:00:00 UTC", "last_seen": null, "tags": null}
+  ]
+}
