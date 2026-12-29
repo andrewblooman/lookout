@@ -3,12 +3,13 @@
 First run fetches all pages. Subsequent runs pass modified_since=<last_ingested_at>
 so only new/updated pulses are fetched, keeping incremental runs to 1-2 pages.
 """
-import asyncio
 import logging
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import httpx
+
+from app.services.ingest.fetch import fetch, fetch_client
 from app.services.lifecycle import parse_timestamp, store_indicators
 
 from app.db.session import AsyncSessionLocal
@@ -56,20 +57,12 @@ async def run_alienvault_ingest(url: str, token: str | None = None, since: datet
     else:
         logger.info("AlienVault OTX: full fetch (no prior ingestion timestamp)")
 
-    async with httpx.AsyncClient(timeout=60) as client:
+    async with fetch_client(timeout=60) as client:
         while next_url:
             if httpx.URL(next_url).copy_with(query=None) != httpx.URL("https://otx.alienvault.com" + _API_PATH):
                 raise ValueError("Unexpected OTX endpoint")
             logger.info("AlienVault OTX: fetching page %d", page)
-            for attempt in range(3):
-                resp = await client.get(next_url, headers=headers)
-                if resp.status_code < 500:
-                    break
-                wait = 2 ** attempt * 5
-                logger.warning("AlienVault OTX: %s on page %d, retrying in %ds (attempt %d/3)", resp.status_code, page, wait, attempt + 1)
-                await asyncio.sleep(wait)
-            resp.raise_for_status()
-            data = resp.json()
+            data = (await fetch(client, next_url, headers=headers, attempts=3)).json()
 
             pulses = data.get("results") or []
             next_url = data.get("next")

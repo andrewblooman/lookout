@@ -37,4 +37,5 @@ class IOCReview(Base):
     ioc_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("iocs.id", ondelete="CASCADE"), index=True)
     decision: Mapped[str]
     reason: Mapped[str]
+    reviewer: Mapped[str | None] = mapped_column(String, nullable=True)
     recorded: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

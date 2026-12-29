@@ -3,6 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
+from app.core.auth import require
 from app.db.session import get_db
 from app.models.report import Report
 from app.schemas.report import ReportCreate, ReportList, ReportOut, ReportUpdate
@@ -43,7 +44,7 @@ async def get_report(report_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     return report
 
 
-@router.post("", response_model=ReportOut, status_code=201)
+@router.post("", response_model=ReportOut, status_code=201, dependencies=[Depends(require("analyst"))])
 async def create_report(data: ReportCreate, db: AsyncSession = Depends(get_db)):
     report = Report(**data.model_dump())
     db.add(report)
@@ -52,7 +53,7 @@ async def create_report(data: ReportCreate, db: AsyncSession = Depends(get_db)):
     return report
 
 
-@router.put("/{report_id}", response_model=ReportOut)
+@router.put("/{report_id}", response_model=ReportOut, dependencies=[Depends(require("analyst"))])
 async def update_report(report_id: uuid.UUID, data: ReportUpdate, db: AsyncSession = Depends(get_db)):
     report = await db.get(Report, report_id)
     if not report:
@@ -64,7 +65,7 @@ async def update_report(report_id: uuid.UUID, data: ReportUpdate, db: AsyncSessi
     return report
 
 
-@router.delete("/{report_id}", status_code=204)
+@router.delete("/{report_id}", status_code=204, dependencies=[Depends(require("analyst"))])
 async def delete_report(report_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     report = await db.get(Report, report_id)
     if not report:

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_
 
+from app.core.auth import require
 from app.db.session import get_db
 from app.models import CVE
 from app.models.cve import CVEContext
@@ -70,10 +71,11 @@ async def get_cve(cve_db_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     return present(cve, await db.get(CVEContext, cve.cve_id), await profile(db))
 
 
-@router.post("/{cve_db_id}/osv", status_code=204)
+@router.post("/{cve_db_id}/osv", status_code=204, dependencies=[Depends(require("analyst"))])
 async def check_osv(cve_db_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     from datetime import datetime, timedelta, timezone
     import httpx
+    from app.services.ingest.fetch import fetch_client
     from app.services.ingest.context import lookup_osv
 
     cve = await db.get(CVE, cve_db_id)
@@ -83,7 +85,7 @@ async def check_osv(cve_db_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     if context and context.osv_checked and context.osv_checked > datetime.now(timezone.utc) - timedelta(hours=1):
         return
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with fetch_client(timeout=15) as client:
             await lookup_osv(client, cve.cve_id)
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(status_code=502, detail="OSV lookup failed") from exc

@@ -8,5 +8,6 @@ from app.models.relationship import Relationship
 from app.models.feed import Feed
 from app.models.report import Report
 from app.models.malware import Malware
+from app.models.api_key import ApiKey
 
-__all__ = ["EntityEvidence", "Actor", "Campaign", "IOC", "CVE", "NewsArticle", "Relationship", "Feed", "Report", "Malware"]
+__all__ = ["EntityEvidence", "Actor", "Campaign", "IOC", "CVE", "NewsArticle", "Relationship", "Feed", "Report", "Malware", "ApiKey"]

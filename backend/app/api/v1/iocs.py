@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, case
 
+from app.core.auth import Identity, require
 from app.db.session import get_db
 from app.models import IOC
 from app.schemas.ioc import IOCOut, IOCList, IOCSummary
@@ -102,9 +103,10 @@ async def history(ioc_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/{ioc_id}/review")
-async def review(ioc_id: uuid.UUID, data: Review, db: AsyncSession = Depends(get_db)):
+async def review(ioc_id: uuid.UUID, data: Review, db: AsyncSession = Depends(get_db),
+                 identity: Identity = Depends(require("analyst"))):
     if not await db.get(IOC, ioc_id):
         raise HTTPException(404, "IOC not found")
-    db.add(IOCReview(ioc_id=ioc_id, decision=data.decision, reason=data.reason.strip()))
+    db.add(IOCReview(ioc_id=ioc_id, decision=data.decision, reason=data.reason.strip(), reviewer=identity.name))
     await db.commit()
     return await history(ioc_id, db)

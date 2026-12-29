@@ -41,14 +41,41 @@ A threat intelligence platform that collects, correlates, and presents cyber thr
 ## Quick start
 
 ```bash
-# Copy env and generate a Fernet key
+# Copy env, then fill in POSTGRES_PASSWORD, SIEM_DB_PASSWORD and FEED_SECRET_KEY
 cp .env.example .env
-python3.15 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-# Paste the output as FEED_SECRET_KEY in .env
+python -c "import secrets; print(secrets.token_urlsafe(24))"   # for each password
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"   # FEED_SECRET_KEY
 
 # Start everything with hot reload
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+
+# Issue yourself a key. The UI asks for it on first use.
+docker compose exec backend python -m app.keys create "$USER" --role admin
 ```
+
+### Access control
+
+Every API route except `/health` needs a key: `Authorization: Bearer lk_…`. Keys are named, carry a
+role, and are stored only as a SHA-256 hash. Manage them with `python -m app.keys create|list|revoke`.
+
+| Role    | May |
+|---------|-----|
+| reader  | Read everything (set `LOOKOUT_PUBLIC_READS=true` to allow reads without a key) |
+| analyst | Also record IOC review decisions (attributed to the key or SSO user), edit reports, refresh OSV data |
+| admin   | Also create, edit and trigger feeds, and edit the organisation profile |
+
+Behind an SSO reverse proxy (for example oauth2-proxy), set `TRUSTED_PROXY_IPS` to the proxy's address.
+The user and group headers (`SSO_USER_HEADER`, `SSO_GROUPS_HEADER`) are then accepted from that address
+only, and `SSO_ROLE_GROUPS=admin=ti-admins,analyst=ti-analysts` maps groups to roles.
+
+Feed URLs must be `https` and resolve only to public addresses, and every redirect is checked again.
+Feed types that carry a provider token are pinned to the provider's own endpoint. Tokens are encrypted
+with `FEED_SECRET_KEY`. Without it, tokens cannot be saved.
+
+The SIEM app connects as `lookout_siem`, a role with `SELECT` only and no access to feed tokens or API
+keys. Docker creates it when the database volume is first initialised. For an existing database, or
+one you run yourself, run `backend/scripts/siem_role.sql` (instructions in the file) and set
+`SIEM_DATABASE_URL`.
 
 | Service   | URL                        |
 |-----------|----------------------------|

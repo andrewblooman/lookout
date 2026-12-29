@@ -7,9 +7,9 @@ YYYY.MM.DD.Campaign_Name — extracts date and name, creates Campaign records.
 import logging
 import re
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
-import httpx
+from app.services.ingest.fetch import fetch, fetch_client
 from sqlalchemy import select
 
 from app.db.session import AsyncSessionLocal
@@ -26,7 +26,7 @@ _FETCH_YEARS = 3
 def _github_api_url(url: str) -> str:
     parsed = urlparse(url)
     if (parsed.netloc or "") == "api.github.com":
-        return url
+        return urlunparse(parsed._replace(scheme="https"))
     path = parsed.path.strip("/")
     return f"{_GITHUB_API}/repos/{path}/contents"
 
@@ -40,10 +40,8 @@ async def run_apt_campaigns_ingest(url: str, token: str | None = None) -> dict:
     api_base = _github_api_url(url)
     headers = {"Authorization": f"Bearer {token}"} if token else {}
 
-    async with httpx.AsyncClient(timeout=30, headers=headers) as client:
-        resp = await client.get(api_base)
-        resp.raise_for_status()
-        root_items = resp.json()
+    async with fetch_client(timeout=30) as client:
+        root_items = (await fetch(client, api_base, headers=headers)).json()
 
         year_dirs = sorted(
             [
@@ -56,7 +54,7 @@ async def run_apt_campaigns_ingest(url: str, token: str | None = None) -> dict:
 
         campaign_dirs: list[str] = []
         for year in year_dirs:
-            year_resp = await client.get(f"{api_base}/{year}")
+            year_resp = await fetch(client, f"{api_base}/{year}", headers=headers, raise_for_status=False)
             if year_resp.status_code != 200:
                 continue
             campaign_dirs.extend(

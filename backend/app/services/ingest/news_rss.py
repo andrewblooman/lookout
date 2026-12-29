@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
 import feedparser
-import httpx
+from app.services.ingest.fetch import fetch, fetch_client
 from sqlalchemy.dialects.postgresql import insert
 
 from app.db.session import AsyncSessionLocal
@@ -52,9 +52,8 @@ def _parse_date(entry) -> datetime | None:
 
 async def run_rss_ingest(url: str, source_name: str) -> dict:
     logger.info("Starting RSS ingest from %s", url)
-    async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-        resp = await client.get(url, headers={"User-Agent": "Lookout-ThreatIntel/1.0"})
-        resp.raise_for_status()
+    async with fetch_client(timeout=30) as client:
+        resp = await fetch(client, url, headers={"User-Agent": "Lookout-ThreatIntel/1.0"})
         content = resp.text
 
     feed = feedparser.parse(content)

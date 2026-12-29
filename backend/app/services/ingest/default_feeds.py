@@ -1,7 +1,7 @@
 """Default feed configuration for new installs. All intelligence comes from the feeds."""
 import logging
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.db.session import AsyncSessionLocal
 from app.models import Feed
@@ -10,9 +10,16 @@ from app.services.ingest.context import EPSS, OSV
 logger = logging.getLogger(__name__)
 
 
+# Defaults that used to be fetched over plain http. Feeds are https only now.
+_UPGRADED = {"http://cybercrime-tracker.net/rss.xml": "https://cybercrime-tracker.net/rss.xml"}
+
+
 async def ensure_default_feeds() -> None:
     async with AsyncSessionLocal() as db:
         if await db.scalar(select(func.count()).select_from(Feed)):
+            for old, new in _UPGRADED.items():
+                await db.execute(update(Feed).where(Feed.url == old).values(url=new))
+            await db.commit()
             return
         feeds = [
             Feed(name="FIRST EPSS", feed_type="first_epss", url=EPSS),
@@ -50,7 +57,7 @@ async def ensure_default_feeds() -> None:
             Feed(
                 name="Cybercrime Tracker",
                 feed_type="rss",
-                url="http://cybercrime-tracker.net/rss.xml",
+                url="https://cybercrime-tracker.net/rss.xml",
                 enabled=True,
                 poll_interval_hours=6,
             ),

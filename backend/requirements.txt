@@ -13,3 +13,4 @@ apscheduler==3.11.4
 python-multipart==0.0.37
 maxminddb==3.3.0
 pycountry==26.2.16
+truststore==0.10.5

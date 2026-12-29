@@ -1,7 +1,9 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from app.core.auth import baseline
 from app.api.v1 import dashboard, actors, campaigns, iocs, cves, news, feeds, ingest, graph, reports, malware, organisation, evidence
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(baseline)])
 router.include_router(dashboard.router)
 router.include_router(actors.router)
 router.include_router(campaigns.router)

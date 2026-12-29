@@ -7,11 +7,11 @@ results in the window are fetched.
 import logging
 from datetime import datetime, timedelta, timezone
 
-import httpx
 from sqlalchemy.dialects.postgresql import insert
 
 from app.db.session import AsyncSessionLocal
 from app.models import CVE
+from app.services.ingest.fetch import fetch, fetch_client
 
 logger = logging.getLogger(__name__)
 
@@ -54,8 +54,8 @@ def _parse_iso(raw: str) -> datetime | None:
 
 async def run_nvd_cve_ingest(url: str, token: str | None = None) -> dict:
     url = _nvd_url(url)
-    if token and url != "https://services.nvd.nist.gov/rest/json/cves/2.0":
-        raise ValueError("Authenticated NVD feeds require the official NVD CVE endpoint")
+    if url != "https://services.nvd.nist.gov/rest/json/cves/2.0":
+        raise ValueError("NVD feeds must use the official NVD CVE endpoint")
     now = datetime.now(timezone.utc)
     # Use lastModified dates so CVSS updates on older CVEs are captured too
     start = (now - timedelta(days=30)).strftime("%Y-%m-%dT00:00:00.000")
@@ -75,12 +75,10 @@ async def run_nvd_cve_ingest(url: str, token: str | None = None) -> dict:
 
     logger.info("Starting NVD CVE ingest (last 30 days, modified dates)")
 
-    async with httpx.AsyncClient(timeout=60) as client:
+    async with fetch_client(timeout=60) as client:
         while True:
             params = {**base_params, "startIndex": start_index}
-            resp = await client.get(url, params=params, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
+            data = (await fetch(client, url, params=params, headers=headers)).json()
 
             if total_results is None:
                 total_results = data.get("totalResults", 0)

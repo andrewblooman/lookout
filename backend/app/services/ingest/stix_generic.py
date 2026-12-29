@@ -4,12 +4,12 @@ import re
 from collections import defaultdict
 from datetime import datetime, timezone
 
-import httpx
 from sqlalchemy import select
 from app.services.lifecycle import parse_timestamp, store_indicators
 
 from app.db.session import AsyncSessionLocal
 from app.models import Actor, Malware
+from app.services.ingest.fetch import fetch, fetch_client
 from app.services.ingest.campaign_store import EntityIndex, entity_link, store_campaigns
 from app.services.ioc_types import normalize_ioc_type
 
@@ -103,10 +103,8 @@ async def run_stix_generic_ingest(url: str, source_name: str = "stix", token: st
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
-    async with httpx.AsyncClient(timeout=60) as client:
-        resp = await client.get(url, headers=headers)
-        resp.raise_for_status()
-        bundle = resp.json()
+    async with fetch_client(timeout=60) as client:
+        bundle = (await fetch(client, url, headers=headers)).json()
 
     objects = bundle.get("objects", [])
     actors_upserted = 0

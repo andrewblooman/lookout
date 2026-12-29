@@ -2,7 +2,7 @@
 from datetime import datetime
 from ipaddress import ip_address
 
-import httpx
+from app.services.ingest.fetch import fetch, fetch_client
 from app.services.lifecycle import store_indicators
 
 from app.db.session import AsyncSessionLocal
@@ -13,12 +13,11 @@ URL = "https://api.abuseipdb.com/api/v2/blacklist"
 async def run_abuseipdb_ingest(url: str, token: str | None = None) -> dict:
     if url != URL or not token:
         raise ValueError(f"AbuseIPDB requires an API key and the URL {URL}")
-    async with httpx.AsyncClient(timeout=30) as client:
-        response = await client.get(
-            URL, headers={"Key": token, "Accept": "application/json"},
+    async with fetch_client(timeout=30) as client:
+        response = await fetch(
+            client, URL, headers={"Key": token, "Accept": "application/json"},
             params={"limit": 500, "confidenceMinimum": 90},
         )
-        response.raise_for_status()
         reports = response.json()["data"]
 
     rows = {}

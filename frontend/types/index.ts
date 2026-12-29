@@ -98,6 +98,14 @@ export interface NewsArticle {
   created_at: string;
 }
 
+export interface FeedType {
+  feed_type: string;
+  label: string;
+  token: "optional" | "required" | null;
+  urls: string[];
+  hosts: string[];
+}
+
 export interface Feed {
   id: string;
   name: string;

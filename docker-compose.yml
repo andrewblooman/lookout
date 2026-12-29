@@ -3,10 +3,13 @@ services:
     image: postgres:19-alpine
     environment:
       POSTGRES_USER: lookout
-      POSTGRES_PASSWORD: lookout
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: lookout
+      SIEM_DB_PASSWORD: ${SIEM_DB_PASSWORD:?Set SIEM_DB_PASSWORD in .env}
     volumes:
       - pgdata19:/var/lib/postgresql
+      # Runs only when the data volume is first created. Existing volumes: see backend/scripts/siem_role.sql.
+      - ./backend/scripts/docker-siem-role.sh:/docker-entrypoint-initdb.d/10-siem-role.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U lookout"]
       interval: 5s
@@ -29,7 +32,7 @@ services:
       dockerfile: Dockerfile
     env_file: .env
     environment:
-      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      DATABASE_URL: postgresql+asyncpg://lookout:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/lookout
       REDIS_URL: redis://redis:6379/0
     ports:
       - "127.0.0.1:8000:8000"
@@ -47,12 +50,13 @@ services:
 
   siem:
     build: ./backend
-    command: uvicorn app.siem:app --host 0.0.0.0 --port 8001 --no-access-log
+    command: uvicorn app.siem:app --host 0.0.0.0 --port 8001 --no-access-log --no-proxy-headers
     env_file:
       - path: .siem.env
         required: false
     environment:
-      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      # The SIEM app has no use for the owner login. It reads through the read-only role.
+      DATABASE_URL: postgresql+asyncpg://lookout_siem:${SIEM_DB_PASSWORD:?Set SIEM_DB_PASSWORD in .env}@db:5432/lookout
     ports:
       - "127.0.0.1:8001:8001"
     depends_on:
@@ -63,11 +67,11 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    env_file: .env
+    # No env_file: the frontend needs none of the backend's secrets.
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:8000
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       backend:
         condition: service_healthy

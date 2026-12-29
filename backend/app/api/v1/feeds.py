@@ -1,14 +1,34 @@
 import uuid
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 
+from app.core.auth import require
 from app.db.session import get_db
 from app.models import Feed
-from app.schemas.feed import FeedCreate, FeedUpdate, FeedOut, FeedList
-from app.services.token import encrypt_token
+from app.schemas.feed import FeedCreate, FeedUpdate, FeedOut, FeedList, FeedTypeOut
+from app.services.ingest.registry import FEED_TYPES, check_pinned
+from app.services.net import UnsafeURL, check_url
+from app.services.token import TokenKeyMissing, encrypt_token
 
 router = APIRouter(prefix="/feeds", tags=["feeds"])
+admin = [Depends(require("admin"))]
+
+
+async def _validate(feed_type: str, url: str, has_token: bool) -> None:
+    try:
+        check_pinned(feed_type, url, has_token=has_token)
+        await check_url(url)
+    except UnsafeURL as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _encrypt(token: str) -> str:
+    try:
+        return encrypt_token(token)
+    except TokenKeyMissing as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _to_feed_out(feed: Feed) -> FeedOut:
@@ -34,6 +54,12 @@ async def list_feeds(db: AsyncSession = Depends(get_db)):
     return FeedList(total=total or 0, items=[_to_feed_out(f) for f in feeds])
 
 
+@router.get("/types", response_model=list[FeedTypeOut])
+async def feed_types():
+    return [FeedTypeOut(feed_type=name, label=kind.label, token=kind.token, urls=list(kind.urls), hosts=list(kind.hosts))
+            for name, kind in FEED_TYPES.items()]
+
+
 @router.get("/{feed_id}", response_model=FeedOut)
 async def get_feed(feed_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Feed).where(Feed.id == feed_id))
@@ -43,8 +69,9 @@ async def get_feed(feed_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     return _to_feed_out(feed)
 
 
-@router.post("", response_model=FeedOut, status_code=201)
+@router.post("", response_model=FeedOut, status_code=201, dependencies=admin)
 async def create_feed(data: FeedCreate, db: AsyncSession = Depends(get_db)):
+    await _validate(data.feed_type, data.url, bool(data.api_token))
     existing = await db.scalar(
         select(Feed).where(Feed.feed_type == data.feed_type, Feed.url == data.url)
     )
@@ -57,7 +84,7 @@ async def create_feed(data: FeedCreate, db: AsyncSession = Depends(get_db)):
         name=data.name,
         feed_type=data.feed_type,
         url=data.url,
-        api_token_encrypted=encrypt_token(data.api_token) if data.api_token else None,
+        api_token_encrypted=_encrypt(data.api_token) if data.api_token else None,
         enabled=data.enabled,
         poll_interval_hours=data.poll_interval_hours,
     )
@@ -67,7 +94,7 @@ async def create_feed(data: FeedCreate, db: AsyncSession = Depends(get_db)):
     return _to_feed_out(feed)
 
 
-@router.put("/{feed_id}", response_model=FeedOut)
+@router.put("/{feed_id}", response_model=FeedOut, dependencies=admin)
 async def update_feed(feed_id: uuid.UUID, data: FeedUpdate, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Feed).where(Feed.id == feed_id))
     feed = result.scalar_one_or_none()
@@ -88,12 +115,19 @@ async def update_feed(feed_id: uuid.UUID, data: FeedUpdate, db: AsyncSession = D
                 detail=f"A feed of type '{feed.feed_type}' with this URL already exists ('{conflict.name}')",
             )
 
+    url = data.url if data.url is not None else feed.url
+    host_changed = httpx.URL(url).host != httpx.URL(feed.url).host
+    # A stored token stays with the host it was entered for.
+    keeps_token = bool(data.api_token) or (data.api_token is None and feed.api_token_encrypted and not host_changed)
+    await _validate(feed.feed_type, url, bool(keeps_token))
+
     if data.name is not None:
         feed.name = data.name
-    if data.url is not None:
-        feed.url = data.url
     if data.api_token is not None:
-        feed.api_token_encrypted = encrypt_token(data.api_token) if data.api_token else None
+        feed.api_token_encrypted = _encrypt(data.api_token) if data.api_token else None
+    elif host_changed:
+        feed.api_token_encrypted = None
+    feed.url = url
     if data.enabled is not None:
         feed.enabled = data.enabled
     if data.poll_interval_hours is not None:
@@ -104,7 +138,7 @@ async def update_feed(feed_id: uuid.UUID, data: FeedUpdate, db: AsyncSession = D
     return _to_feed_out(feed)
 
 
-@router.delete("/{feed_id}", status_code=204)
+@router.delete("/{feed_id}", status_code=204, dependencies=admin)
 async def delete_feed(feed_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Feed).where(Feed.id == feed_id))
     feed = result.scalar_one_or_none()
@@ -114,7 +148,7 @@ async def delete_feed(feed_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     await db.commit()
 
 
-@router.post("/{feed_id}/trigger", status_code=202)
+@router.post("/{feed_id}/trigger", status_code=202, dependencies=admin)
 async def trigger_feed(feed_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Feed).where(Feed.id == feed_id))
     feed = result.scalar_one_or_none()
