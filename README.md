@@ -8,9 +8,11 @@
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ed?logo=docker&logoColor=white)
 ![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)
 
-A threat intelligence platform that collects, correlates, and presents cyber threat data from CISA KEV, RSS news feeds, MITRE ATT&CK, Malpedia, and the Wiz Cloud Threat Landscape. Built for analyst-friendly triage and threat hunting.
+A threat intelligence platform that collects, validates and correlates threat data: indicator lists (Spamhaus DROP, Feodo Tracker, SSLBL, Phishing.Database and others), CISA KEV, NVD, EPSS, MITRE ATT&CK, Malpedia and news. Analysts browse it in a web UI. SIEMs and AI triage agents query it through a read-only lookup API and an MCP server.
 
 ![Dashboard](docs/images/image.png)
+---
+
 ---
 
 ## Features
@@ -18,10 +20,11 @@ A threat intelligence platform that collects, correlates, and presents cyber thr
 - **Dashboard** — organisation and global views, country heatmap, priority queues and article activity
 - **APTs** — threat actors from MITRE ATT&CK, Malpedia and Wiz with MITRE ATT&CK IDs, aliases, country attribution, motivation, and campaign links
 - **Campaigns** — split view of Wiz and MITRE ATT&CK campaigns with published links to actors, malware, tools and techniques
-- **IOCs** — indicators of compromise with per-type summary widgets, confidence scoring, actor/campaign attribution, and full-text search
+- **IOCs** — validated indicators with per-source confidence, structured context (threat type, family, actor, campaign), listing-based expiry, analyst review and substring search
+- **Lookup** — mixed, defanged values checked against indicators, netblocks, hosts and parent domains, with the store's health in every answer (also as a SIEM API and an MCP tool)
 - **CVEs** — vulnerabilities from CISA KEV and NVD with CVSS scores, KEV status, and due dates
 - **News** — RSS-ingested articles with extracted actor, CVE, and malware entity tags
-- **Feeds** — full CRUD management of ingest feeds with encrypted API token storage
+- **Feeds** — feed management with encrypted tokens, run statistics and a reviewed licence status for each feed type
 
 ---
 
@@ -32,9 +35,9 @@ A threat intelligence platform that collects, correlates, and presents cyber thr
 | Backend   | FastAPI + Python 3.13 or later (CI tests 3.13 and 3.15), SQLAlchemy 2 (async) |
 | Database  | PostgreSQL 19                                   |
 | Cache     | Redis 8.12 (optional: without `REDIS_URL` the API caches in memory) |
-| Scheduler | APScheduler (background, hourly ingest)         |
+| Scheduler | APScheduler in the API, or `python -m app.ingest` from cron / Task Scheduler |
 | Frontend  | Next.js 16 App Router, TanStack Query, Tailwind |
-| Container | Docker Compose (prod + dev override)            |
+| Container | Docker Compose (optional; native scripts for Windows and Linux) |
 
 ---
 
@@ -52,6 +55,48 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 # Issue yourself a key. The UI asks for it on first use.
 docker compose exec backend python -m app.keys create "$USER" --role admin
 ```
+
+### Running without Docker (Windows or Linux)
+
+You need Python 3.13 or later, Node 24 or later, and PostgreSQL 16 or later. Redis is optional.
+
+1. Create a database and its owner in your local PostgreSQL:
+   ```sql
+   CREATE ROLE lookout LOGIN PASSWORD '<password>';
+   CREATE DATABASE lookout OWNER lookout;
+   ```
+   `pg_trgm` and `uuid-ossp` are trusted extensions, so the owner can create them. The first start
+   does this.
+2. Create `backend/.env`:
+   ```ini
+   DATABASE_URL=postgresql+asyncpg://lookout:<password>@localhost:5432/lookout
+   FEED_SECRET_KEY=<python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())">
+   CORS_ORIGINS=http://127.0.0.1:3000,http://localhost:3000
+   ```
+3. Install, start, and issue yourself a key:
+
+   | Windows (PowerShell)               | Linux / macOS                 |
+   |------------------------------------|-------------------------------|
+   | `scripts\dev.ps1 setup`            | `scripts/dev.sh setup`        |
+   | `scripts\dev.ps1 backend`          | `scripts/dev.sh backend`      |
+   | `scripts\dev.ps1 frontend`         | `scripts/dev.sh frontend`     |
+   | `scripts\dev.ps1 key $env:USERNAME` | `scripts/dev.sh key "$USER"` |
+
+pip and npm read `PIP_INDEX_URL` and `NPM_CONFIG_REGISTRY` from the environment, so an internal
+mirror works without changes. Docker builds take the same names as build args
+(`docker compose build --build-arg PIP_INDEX_URL=...`). Outbound feed requests use `HTTPS_PROXY`
+and the operating system's certificate store, so a TLS-inspecting proxy's CA is trusted wherever
+Windows already trusts it.
+
+### First run
+
+New installs start with the default feeds and no sample records. Only feeds whose licence is `cleared` are switched on (see [Feeds and licences](#feeds-and-licences)). They run on startup and then on their own intervals, and pages stay empty until the first imports finish. Lookout never ships mock or seed intelligence.
+
+---
+
+## Security and access
+
+The trust model, which services may be exposed and how secrets are supplied are in [SECURITY.md](SECURITY.md).
 
 ### Access control
 
@@ -76,61 +121,6 @@ The SIEM app connects as `lookout_siem`, a role with `SELECT` only and no access
 keys. Docker creates it when the database volume is first initialised. For an existing database, or
 one you run yourself, run `backend/scripts/siem_role.sql` (instructions in the file) and set
 `SIEM_DATABASE_URL`.
-
-### Indicator quality
-
-Every indicator passes one gate (`services/indicators/quality.py`) before it is stored:
-
-- **Normalised** (`normalise.py`): IPs are canonical and must be public. Domains are IDNA, lower case,
-  and must have a public suffix. URLs must be http(s) with a valid host. Hashes are checked for length
-  and hex. `ip:port` is split and both parts checked. Anything that fails is dropped and counted by
-  reason.
-- **Checked against the MISP warninglists** (CC0, refreshed daily by the *MISP Warninglists* feed):
-  special-use ranges, the Tranco top 10k domains (exact match) and public DNS resolvers are dropped.
-  Addresses in AWS, GCP, Azure, Oracle, Cloudflare, Akamai or Fastly ranges are kept, tagged
-  `shared-infra:<list>` and capped at confidence 40. If the lists are missing or more than 7 days old,
-  nothing is stored.
-- **Scored** by one policy per source (`policy.py`). OTX is capped at 40 and only TLP:CLEAR, WHITE
-  or GREEN pulses are read.
-
-Each feed run records what it received, kept and dropped (`feeds.last_run_stats`, shown on the
-Feeds page). Responses are checked before parsing: an HTML page where CSV or JSON was expected (a
-proxy block page), an empty or truncated body, or one over the size limit fails the run. Nothing
-from a failed run is stored.
-
-Since 21 October 2026, abuse.ch serves URLhaus and ThreatFox exports only with an Auth-Key. The URLhaus
-feed now uses `https://urlhaus-api.abuse.ch/v2/files/exports/recent.csv`. Add a free key from
-https://auth.abuse.ch/ to enable it.
-
-| Service   | URL                        |
-|-----------|----------------------------|
-| Frontend  | http://localhost:3000      |
-| Backend   | http://localhost:8000      |
-| API docs  | http://localhost:8000/docs |
-
-> **Note:** The two compose files are intentional — `docker-compose.yml` is the base service definition, `docker-compose.dev.yml` overlays hot-reload volume mounts and dev Dockerfiles. See [Docker Compose docs on multiple files](https://docs.docker.com/compose/multiple-compose-files/merge/).
-
-To reset the database and import everything again:
-```bash
-docker compose down -v && docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
-```
-
----
-
-## Initial data
-
-New installs start with the default feeds and no sample records. All
-intelligence comes from those feeds, which run on startup and then on their
-own polling intervals. Pages stay empty until the first imports finish.
-
------------|-------|-------|
-| Actors    | 44    | Russian, Chinese, NK, Iranian, criminal/RaaS, and other state APTs |
-| Campaigns | 9     | Each explicitly attributed to an actor with IOC links |
-| IOCs      | 29    | IPs, domains, hashes, URLs — each linked to the correct actor and campaign |
-| CVEs      | 80    | High-profile CVEs 2017–2024 including Log4Shell, ProxyLogon, MOVEit, Citrix Bleed |
-| News      | 15    | Representative threat intel articles with extracted entity tags |
-
-Live feeds (enabled by default, fire once on startup then hourly) will grow CVE count to ~1,200+ once CISA KEV and NVD ingest run successfully.
 
 ---
 
@@ -176,184 +166,17 @@ An indicator expires a set time after a feed last listed it (30 days for IPs, ne
 for domains, 365 for hashes). A failed run stores nothing, so the entries of a feed that keeps failing
 age out rather than staying fresh.
 
----
+### Paid-plan feeds (AbuseIPDB, URLhaus, ThreatFox, Shodan)
 
-### News and untrusted text
+AbuseIPDB, URLhaus, ThreatFox and Shodan are `denied` in the licence registry because their terms require a paid plan for commercial use. If the organisation holds one, change the status to `cleared` in `registry.py` with a note of the agreement. The connectors then work as follows:
 
-Feed content is untrusted. RSS documents with a DOCTYPE or entity declarations are refused before
-parsing. Titles and summaries are stored as plain text. An article keeps its link only if the link
-is https on the publisher's own site; feeds served from elsewhere are mapped in
-`news_rss.PUBLISHER_DOMAINS`. Actor names in news are matched against the actor records by
-`services/news_actors.py`.
-
-In the UI, article links go through `safeHref` (https only), and indicator values are shown defanged
-(`hxxps://evil[.]example`) and never as links. A copy button puts the real value on the clipboard.
-The frontend sends a Content-Security-Policy that allows scripts only from its own origin, `fetch`
-only to itself and the API, no plugins and no framing. Inline scripts are allowed because Next.js
-needs them for static pages.
-
----
-
-## Development
-
-### Without Docker (Windows or Linux)
-
-You need Python 3.13 or later, Node 24 or later, and PostgreSQL 16 or later. Redis is optional.
-
-1. Create a database and its owner in your local PostgreSQL:
-   ```sql
-   CREATE ROLE lookout LOGIN PASSWORD '<password>';
-   CREATE DATABASE lookout OWNER lookout;
-   ```
-   `pg_trgm` and `uuid-ossp` are trusted extensions, so the owner can create them. The first start
-   does this.
-2. Create `backend/.env`:
-   ```ini
-   DATABASE_URL=postgresql+asyncpg://lookout:<password>@localhost:5432/lookout
-   FEED_SECRET_KEY=<python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())">
-   CORS_ORIGINS=http://127.0.0.1:3000,http://localhost:3000
-   ```
-3. Install, start, and issue yourself a key:
-
-   | Windows (PowerShell)               | Linux / macOS                 |
-   |------------------------------------|-------------------------------|
-   | `scripts\dev.ps1 setup`            | `scripts/dev.sh setup`        |
-   | `scripts\dev.ps1 backend`          | `scripts/dev.sh backend`      |
-   | `scripts\dev.ps1 frontend`         | `scripts/dev.sh frontend`     |
-   | `scripts\dev.ps1 key $env:USERNAME` | `scripts/dev.sh key "$USER"` |
-
-pip and npm read `PIP_INDEX_URL` and `NPM_CONFIG_REGISTRY` from the environment, so an internal
-mirror works without changes. Docker builds take the same names as build args
-(`docker compose build --build-arg PIP_INDEX_URL=...`). Outbound feed requests use `HTTPS_PROXY`
-and the operating system's certificate store, so a TLS-inspecting proxy's CA is trusted wherever
-Windows already trusts it.
-
-### Schema migrations
-
-The schema changes only through Alembic migrations (`backend/alembic/versions`). The API and
-the ingest CLI run `alembic upgrade head` on start, under a lock. A database built by an older
-version (tables but no Alembic version) is brought up to date once, checked against the models,
-and stamped. If it still differs, startup stops with the differences rather than guessing. To add
-a migration: `alembic revision --autogenerate -m "..."`, then review it.
-
-### Collecting separately from serving
-
-`python -m app.ingest` runs every due feed once and exits non-zero if any failed. Options:
-`--feed NAME` (repeatable, runs even if disabled), `--force`, `--list`. To collect on a host with
-internet access and serve from one without it, point both at the same database, set
-`RUN_SCHEDULER=false` on the API, and run the CLI from cron or Task Scheduler. A Postgres advisory
-lock stops two processes running the same feed at once.
-
-### Tests
-
-```bash
-cd backend
-python tests/run.py                                   # no database needed; database tests skip
-LOOKOUT_DB_TESTS=1 DATABASE_URL=... python tests/run.py   # everything, on an empty or existing database
-```
-
-CI (`.github/workflows/ci.yml`) runs the full suite on Python 3.13 and 3.15 against PostgreSQL and
-Redis with `LOOKOUT_CI=1`, so a skipped test fails the build. It also runs `alembic check`, applies
-the SIEM role script, and type-checks and builds the frontend.
-
----
-
-## Project structure
-
-```
-lookout/
-├── backend/
-│   └── app/
-│       ├── api/v1/          # Route handlers (actors, campaigns, iocs, cves, news, feeds, dashboard)
-│       ├── models/          # SQLAlchemy ORM models
-│       ├── schemas/         # Pydantic v2 request/response schemas
-│       ├── services/
-│       │   ├── ingest/      # Per-feed ingest handlers + default feeds
-│       │   ├── cache.py     # Response cache (Redis, or in-process)
-│       │   └── token.py     # Fernet token encryption
-│       └── core/
-│           ├── config.py    # Settings (pydantic-settings)
-│           └── scheduler.py # APScheduler + run_all_feeds()
-└── frontend/
-    ├── app/                 # Next.js App Router pages
-    ├── components/          # Shared UI components
-    ├── lib/
-    │   ├── api.ts           # Fetch wrapper
-    │   ├── hooks/           # TanStack Query hooks
-    │   └── utils.ts         # severityColor, relativeTime, truncate
-    └── types/               # TypeScript interfaces matching Pydantic schemas
-```
-
----
-
-## Relationship model
-
-Links between actors, campaigns, malware and IOCs come from the sources that publish them:
-
-```
-Actor ──attributed-to──▶ Campaign ──contains──▶ IOC
-  │                          │
-  └──mitre_group_id          └──target_sectors / target_regions
-```
-
----
-
-## Design system
-
-Cyberpunk dark theme (`app/globals.css`):
-
-| Token | Value |
-|-------|-------|
-| Background | `#020617` |
-| Card surface | `#111827` |
-| Accent | `#00d4ff` (cyan) |
-| Critical | `red-500` |
-| High | `orange-500` |
-| Medium | `amber-500` |
-| Low | `green-500` |
-| Monospace font | Fira Code |
-
-CSS classes: `.cyber-card`, `.scanlines`, `.glow-accent`, `.glow-danger`. Light mode supported via `next-themes`.
-
----
-
-## License
-
-MIT
-
-### AbuseIPDB feed
-
-In Settings → Feeds, select AbuseIPDB, enter
-`https://api.abuseipdb.com/api/v2/blacklist` and supply an AbuseIPDB API key.
-Set a private Fernet key in `FEED_SECRET_KEY` before saving credentials.
-Each run requests up to 500 IPs with an abuse confidence score of at least 90.
-The connector uses the last report time for last seen and preserves existing
-records from other sources. Entries remain after leaving the provider list.
-Treat them as historical leads and check freshness before acting.
-
-The scheduler checks enabled feeds on startup and at the global
-`INGEST_INTERVAL_HOURS` interval. Each feed is eligible after its own polling
-interval has elapsed since its last attempt (`feeds.last_attempt_at`) or successful
-import. A tolerance of half the shorter interval keeps feeds aligned with the
-scheduler tick. Manual refresh bypasses this timing check.
-
-### ThreatFox and URLhaus
-
-Use the same abuse.ch Auth-Key in each feed's token field. Keep the key out of URLs.
-
-| Feed type | URL | Coverage per run |
-|---|---|---|
-| ThreatFox | `https://threatfox-api.abuse.ch/api/v1/` | Previous two days of indicators, including IP and port pairs |
-| URLhaus API | `https://urlhaus-api.abuse.ch/v1/urls/recent/` | Recent URLs |
-| URLhaus API | `https://urlhaus-api.abuse.ch/v1/payloads/recent/` | Recent payload hashes |
-
-These are recent snapshots. Extended downtime may leave gaps. The connectors
-preserve existing attribution when another feed already owns an indicator.
+- **AbuseIPDB**: URL `https://api.abuseipdb.com/api/v2/blacklist` with an API key. Each run requests up to 500 IPs with an abuse confidence score of at least 90.
+- **URLhaus and ThreatFox**: use the same abuse.ch Auth-Key in each feed's token field (never in the URL). URLhaus IOCs uses `https://urlhaus-api.abuse.ch/v2/files/exports/recent.csv`. The key is inserted into the path at fetch time and redacted from errors. ThreatFox uses `https://threatfox-api.abuse.ch/api/v1/` (previous two days), and URLhaus API uses `.../v1/urls/recent/` or `.../v1/payloads/recent/`.
+- **Shodan**: only the `tag:c2` and `tag:malware` searches. Vulnerable hosts are victims, not indicators.
 
 ### CVE prioritisation
 
-FIRST EPSS and OSV use public data without API keys. New installs add both
-feeds. Existing installations can add them in Settings → Feeds.
+FIRST EPSS and OSV use public data without API keys. EPSS is enabled on new installs. OSV is added switched off (licence `assumed`).
 
 | Type | URL |
 |---|---|
@@ -371,27 +194,69 @@ Add one package per line in Organisation. Use an ecosystem prefix such as
 case-insensitive matches among checked advisories. Review versions on OSV.
 Missing package metadata or an incomplete lookup queue can hide relevant CVEs.
 
-### PostgreSQL 19 upgrade
+---
 
-Compose uses a new `pgdata19` volume mounted at `/var/lib/postgresql`.
-For existing PostgreSQL 16 installations, stop application writers, take a
-custom-format pg_dump from the old database, start only the new database and
-restore with pg_restore before launching the application. Verify table counts
-and retain the original volume and the matching FEED_SECRET_KEY for rollback.
-Never mount a PostgreSQL 16 data directory directly in PostgreSQL 19.
+## Indicators
 
-### Organisation dashboard
+### Indicator quality
 
-The Organisation tab shows all-time totals and a 30-day article chart in UTC.
-A topic counts once per article. The brief shows the latest matching stories.
-The news profile filter ranks product mentions (+60) and topic mentions (+40).
-CVE priority combines exact OSV packages (+50) or a product mention (+30)
-with KEV (+30) and EPSS at least 50% (+20). These are experimental triage
-weights. A mention alone does not establish that a deployed version is vulnerable.
-Edit aliases under Organisation using one label per line followed by alternatives
-separated by vertical bars. The Global tab retains the original overview.
+Every indicator passes one gate (`services/indicators/quality.py`) before it is stored:
 
-### Lookup: SIEM API, MCP tool and web page
+- **Normalised** (`normalise.py`): IPs are canonical and must be public. Domains are IDNA, lower case,
+  and must have a public suffix. URLs must be http(s) with a valid host. Hashes are checked for length
+  and hex. `ip:port` is split and both parts checked. Anything that fails is dropped and counted by
+  reason.
+- **Checked against the MISP warninglists** (CC0, refreshed daily by the *MISP Warninglists* feed):
+  special-use ranges, the Tranco top 10k domains (exact match) and public DNS resolvers are dropped.
+  Addresses in AWS, GCP, Azure, Oracle, Cloudflare, Akamai or Fastly ranges are kept, tagged
+  `shared-infra:<list>` and capped at confidence 40. If the lists are missing or more than 7 days old,
+  nothing is stored.
+- **Scored** by one policy per source (`policy.py`). OTX is capped at 40 and only TLP:CLEAR, WHITE
+  or GREEN pulses are read.
+
+Each feed run records what it received, kept and dropped (`feeds.last_run_stats`, shown on the
+Feeds page). Responses are checked before parsing: an HTML page where CSV or JSON was expected (a
+proxy block page), an empty or truncated body, or one over the size limit fails the run. Nothing
+from a failed run is stored.
+
+Since 21 October 2026, abuse.ch serves URLhaus and ThreatFox exports only with an Auth-Key. The URLhaus
+feed now uses `https://urlhaus-api.abuse.ch/v2/files/exports/recent.csv`. Add a free key from
+https://auth.abuse.ch/ to enable it.
+
+| Service   | URL                        |
+|-----------|----------------------------|
+| Frontend  | http://localhost:3000      |
+| Backend   | http://localhost:8000      |
+| API docs  | http://localhost:8000/docs |
+
+> **Note:** The two compose files are intentional — `docker-compose.yml` is the base service definition, `docker-compose.dev.yml` overlays hot-reload volume mounts and dev Dockerfiles. See [Docker Compose docs on multiple files](https://docs.docker.com/compose/multiple-compose-files/merge/).
+
+To reset the database and import everything again:
+```bash
+docker compose down -v && docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+```
+
+### Indicator lifecycle and review
+
+The IOCs page retains historical records. The default lifetimes are 30 days for
+IP addresses, IP:port, netblocks and URLs, 90 days for domains and 365 days for hashes.
+The clock starts when a successful feed run last listed the indicator, and falls back to last seen,
+first seen or creation time for records stored before listings were tracked. Aging starts at 75% of lifetime.
+Adjusted confidence falls linearly from the source score toward half the source
+score during the lifetime and becomes zero on expiry. These are heuristics.
+
+Select a status to review an indicator. Allowlisting, false-positive decisions
+and retirement persist across imports. Restore automatic expiry to undo a
+decision. Review history records the decision, timestamp, reason and reviewer (the API key's name or the SSO user). New provider records
+retain first and last collection times and most recent submitted confidence.
+Original attribution survives conflicts. Historical sources overwritten before
+this feature cannot be reconstructed. Multiple sources may share upstream data.
+
+The lookup reports active and aging matches, with their effective (adjusted) confidence. Pass `include_expired: true` for historical research. Analyst-suppressed records are reported under `analyst_decisions` and never counted as listed.
+
+---
+
+## Lookup: SIEM API, MCP tool and web page
 
 One function (`backend/app/services/lookup.py`) answers every lookup, so the web page, the SIEM
 API and the MCP tool cannot disagree. Each request takes up to 100 values of mixed types: IPs,
@@ -447,6 +312,37 @@ For a remote collector, expose only the SIEM service through an internal HTTPS g
 restrictions. Use a separate credential from the organisation's secret store, and recreate the
 SIEM service after rotating the key.
 
+---
+
+## News and untrusted text
+
+Feed content is untrusted. RSS documents with a DOCTYPE or entity declarations are refused before
+parsing. Titles and summaries are stored as plain text. An article keeps its link only if the link
+is https on the publisher's own site; feeds served from elsewhere are mapped in
+`news_rss.PUBLISHER_DOMAINS`. Actor names in news are matched against the actor records by
+`services/news_actors.py`.
+
+In the UI, article links go through `safeHref` (https only), and indicator values are shown defanged
+(`hxxps://evil[.]example`) and never as links. A copy button puts the real value on the clipboard.
+The frontend sends a Content-Security-Policy that allows scripts only from its own origin, `fetch`
+only to itself and the API, no plugins and no framing. Inline scripts are allowed because Next.js
+needs them for static pages.
+
+---
+
+## Analyst views
+
+### Organisation dashboard
+
+The Organisation tab shows all-time totals and a 30-day article chart in UTC.
+A topic counts once per article. The brief shows the latest matching stories.
+The news profile filter ranks product mentions (+60) and topic mentions (+40).
+CVE priority combines exact OSV packages (+50) or a product mention (+30)
+with KEV (+30) and EPSS at least 50% (+20). These are experimental triage
+weights. A mention alone does not establish that a deployed version is vulnerable.
+Edit aliases under Organisation using one label per line followed by alternatives
+separated by vertical bars. The Global tab retains the original overview.
+
 ### Live geography
 
 The dashboard refreshes every five minutes. Choose a country to inspect up
@@ -490,28 +386,6 @@ mv geoip/next.mmdb geoip/country.mmdb
 No IPs are sent to a geolocation provider. The other layers work without the
 file. Smaller territories may only be accessible via the country selector.
 
-### Indicator lifecycle and SIEM eligibility
-
-The IOCs page retains historical records. The default lifetimes are 30 days for
-IP addresses, IP:port, netblocks and URLs, 90 days for domains and 365 days for hashes.
-The clock starts when a successful feed run last listed the indicator, and falls back to last seen,
-first seen or creation time for records stored before listings were tracked. Aging starts at 75% of lifetime.
-Adjusted confidence falls linearly from the source score toward half the source
-score during the lifetime and becomes zero on expiry. These are heuristics.
-
-Select a status to review an indicator. Allowlisting, false-positive decisions
-and retirement persist across imports. Restore automatic expiry to undo a
-decision. Review history records the decision, timestamp and reason. The
-local app has no user identity for reviewer attribution. New provider records
-retain first and last collection times and most recent submitted confidence.
-Original attribution survives conflicts. Historical sources overwritten before
-this feature cannot be reconstructed. Multiple sources may share upstream data.
-
-The SIEM lookup uses adjusted confidence and returns active and aging matches
-by default. For historical research add `"include_expired": true` and leave
-`min_confidence` at zero. Manually suppressed records remain excluded. The
-`confidence` field is the source score and `effective_confidence` is adjusted.
-
 ### Knowledge graph
 
 Search a name, alias, exact IOC, CVE or package. Choose a node to inspect
@@ -524,7 +398,7 @@ not a finding that an actor exploited a vulnerability. Confidence is unscored
 unless a stored relationship supplies it. Dates can reflect record creation
 or OSV lookup time when a direct observation is unavailable.
 
-Migration 0006 (also run at API startup) builds graph_names and graph_edges.
+Migration 0006 builds graph_names and graph_edges.
 Provision the PostgreSQL extensions `uuid-ossp` and `pg_trgm` first if the
 application role cannot create them. Schedule the initial backfill while
 ingestion is paused because it locks source tables against writes. Subsequent
@@ -532,9 +406,7 @@ changes update the index in the same transaction via triggers. The search
 selects up to 30 starting nodes, prioritising exact matches. A truncated
 response means more starting nodes or links were available.
 
-For integration tests against an initialised test database, run
-`docker compose run --rm --no-deps -e LOOKOUT_DB_TESTS=1 backend python -m unittest discover -s tests -v`.
-Database tests use transactions that roll back.
+Database tests (see [Tests](#tests)) use transactions that roll back.
 
 ### Actor, campaign and malware profiles
 
@@ -550,12 +422,7 @@ with no description or links. Use **Show actors with little detail**, or
 `include_sparse=true` on `GET /api/v1/actors`, to include them. Wiz publishes only
 names for actors, so their profiles use linked campaigns and Malpedia.
 
-The CrowdStrike feed reads the public adversary page and its detail panels. It adds
-CrowdStrike's names, targets and a link to records matched by name or by the other
-vendors' names CrowdStrike lists. Published origins replace the country guessed from
-ATT&CK text. **Top actors** shows actors named in news from the last 30 days, one
-actor per APT number, then the rest of CrowdStrike's list (`GET /api/v1/actors/top`). News matches use names and unambiguous
-aliases and are leads only. **All actors A–Z** filters by first letter (`letter=A`).
+**Top actors** shows actors named in news from the last 30 days, one actor per APT number (`GET /api/v1/actors/top`). News matches use names and unambiguous aliases and are leads only. **All actors A–Z** filters by first letter (`letter=A`). The CrowdStrike adversary connector is `denied` in the licence registry (the site's terms forbid storing its content), so it no longer runs, and what it stored is purged.
 
 Campaigns come from the Wiz STIX feed and the Enterprise ATT&CK feed. Actors and
 malware match existing records by name or a unique alias, ignoring case and
@@ -588,3 +455,120 @@ fields may still contain ATT&CK record timestamps.
 For an existing database, start the backend: it applies any pending migrations. Run the MITRE ATT&CK
 Enterprise and CyberMonitor campaign feeds from Settings to populate the
 profiles. These imports require no model credentials.
+
+---
+
+## Operations
+
+### Schema migrations
+
+The schema changes only through Alembic migrations (`backend/alembic/versions`). The API and
+the ingest CLI run `alembic upgrade head` on start, under a lock. A database built by an older
+version (tables but no Alembic version) is brought up to date once, checked against the models,
+and stamped. If it still differs, startup stops with the differences rather than guessing. To add
+a migration: `alembic revision --autogenerate -m "..."`, then review it.
+
+### Collecting separately from serving
+
+`python -m app.ingest` runs every due feed once and exits non-zero if any failed. Options:
+`--feed NAME` (repeatable, runs even if disabled), `--force`, `--list`. To collect on a host with
+internet access and serve from one without it, point both at the same database, set
+`RUN_SCHEDULER=false` on the API, and run the CLI from cron or Task Scheduler. A Postgres advisory
+lock stops two processes running the same feed at once.
+
+### Scheduling
+
+The scheduler checks enabled feeds on startup and at the global
+`INGEST_INTERVAL_HOURS` interval. Each feed is eligible after its own polling
+interval has elapsed since its last attempt (`feeds.last_attempt_at`) or successful
+import. A tolerance of half the shorter interval keeps feeds aligned with the
+scheduler tick. Manual refresh bypasses this timing check.
+
+### PostgreSQL 19 upgrade
+
+Compose uses a new `pgdata19` volume mounted at `/var/lib/postgresql`.
+For existing PostgreSQL 16 installations, stop application writers, take a
+custom-format pg_dump from the old database, start only the new database and
+restore with pg_restore before launching the application. Verify table counts
+and retain the original volume and the matching FEED_SECRET_KEY for rollback.
+Never mount a PostgreSQL 16 data directory directly in PostgreSQL 19.
+
+---
+
+## Development
+
+### Tests
+
+```bash
+cd backend
+python tests/run.py                                   # no database needed; database tests skip
+LOOKOUT_DB_TESTS=1 DATABASE_URL=... python tests/run.py   # everything, on an empty or existing database
+```
+
+CI (`.github/workflows/ci.yml`) runs the full suite on Python 3.13 and 3.15 against PostgreSQL and
+Redis with `LOOKOUT_CI=1`, so a skipped test fails the build. It also runs `alembic check`, applies
+the SIEM role script, and type-checks and builds the frontend.
+
+### Project structure
+
+```
+lookout/
+├── backend/
+│   └── app/
+│       ├── api/v1/          # Route handlers (actors, campaigns, iocs, cves, news, feeds, dashboard)
+│       ├── models/          # SQLAlchemy ORM models
+│       ├── schemas/         # Pydantic v2 request/response schemas
+│       ├── services/
+│       │   ├── ingest/      # Connectors, feed registry (licences, pins), shared fetch
+│       │   ├── indicators/  # Normalisation, warninglists, confidence policy
+│       │   ├── lookup.py    # The one lookup behind the UI, SIEM API and MCP server
+│       │   ├── cache.py     # Response cache (Redis, or in-process)
+│       │   └── token.py     # Fernet token encryption
+│       ├── siem.py          # Read-only SIEM app
+│       ├── mcp_server.py    # Read-only MCP server (stdio)
+│       └── core/
+│           ├── config.py    # Settings (pydantic-settings)
+│           ├── auth.py      # API keys, roles, trusted SSO header
+│           └── scheduler.py # Feed runs (also used by python -m app.ingest)
+└── frontend/
+    ├── app/                 # Next.js App Router pages
+    ├── components/          # Shared UI components
+    ├── lib/
+    │   ├── api.ts           # Fetch wrapper
+    │   ├── hooks/           # TanStack Query hooks
+    │   └── utils.ts         # severityColor, relativeTime, truncate, safeHref, defang
+    └── types/               # TypeScript interfaces matching Pydantic schemas
+```
+
+### Relationship model
+
+Links between actors, campaigns, malware and IOCs come from the sources that publish them:
+
+```
+Actor ──attributed-to──▶ Campaign ──contains──▶ IOC
+  │                          │
+  └──mitre_group_id          └──target_sectors / target_regions
+```
+
+### Design system
+
+Cyberpunk dark theme (`app/globals.css`):
+
+| Token | Value |
+|-------|-------|
+| Background | `#020617` |
+| Card surface | `#111827` |
+| Accent | `#00d4ff` (cyan) |
+| Critical | `red-500` |
+| High | `orange-500` |
+| Medium | `amber-500` |
+| Low | `green-500` |
+| Monospace font | Fira Code |
+
+CSS classes: `.cyber-card`, `.scanlines`, `.glow-accent`, `.glow-danger`. Light mode supported via `next-themes`.
+
+---
+
+## Licence
+
+Apache License 2.0. See [LICENSE](LICENSE). Data from each feed remains under its provider's terms, recorded in the [feed registry](#feeds-and-licences).
