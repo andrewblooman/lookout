@@ -4,26 +4,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Lookout is a threat intelligence platform. It collects, correlates, and presents cyber threat data from CISA KEV, RSS news feeds, MITRE ATT&CK, Malpedia, and the Wiz Cloud Threat Landscape. The stack is **FastAPI + Python 3.13** (backend) and **Next.js 15 App Router** (frontend), containerised with Docker Compose.
+Lookout is a threat intelligence platform. It collects indicator lists, vulnerability data (CISA KEV, NVD, EPSS, OSV), MITRE ATT&CK, Malpedia and security news, validates and scores what it stores, and serves it to analysts (web UI) and to automated triage (read-only SIEM API and MCP server). The stack is **FastAPI + Python 3.13 or later** (CI runs 3.13 and 3.15) and **Next.js 16 App Router**. Docker Compose is optional; `scripts/dev.ps1` and `scripts/dev.sh` run it natively.
 
 ---
 
 ## Running the stack
 
 ```bash
-# Start everything (hot reload enabled via dev overrides)
+# Docker, with hot reload
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
-# Backend only (outside Docker, for faster iteration)
-cd backend
-python3.13 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
-
-# Frontend only (outside Docker)
-cd frontend
-npm install
-npm run dev
+# Without Docker (needs a local PostgreSQL and backend/.env with DATABASE_URL; Redis optional)
+scripts/dev.sh setup        # Windows: scripts\dev.ps1 setup
+scripts/dev.sh backend      # API on 127.0.0.1:8000, migrates on start
+scripts/dev.sh frontend     # UI on 127.0.0.1:3000
+scripts/dev.sh key "$USER"  # issue an admin API key
 ```
 
 | Service   | URL                          |
@@ -31,54 +26,37 @@ npm run dev
 | Frontend  | http://localhost:3000        |
 | Backend   | http://localhost:8000        |
 | API docs  | http://localhost:8000/docs   |
+| SIEM app  | http://localhost:8001/docs   |
 
-Environment variables live in `.env` (copied from `.env.example`). The key variable is `FEED_SECRET_KEY` — a Fernet key for encrypting feed API tokens. Generate one with:
-```bash
-python3.13 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-```
+Settings come from `.env` (Compose) or `backend/.env` (native); see `.env.example`. `FEED_SECRET_KEY` is required to store feed tokens. There is no fallback key.
 
 ---
 
 ## Development commands
 
 ```bash
-# Backend — syntax check all modules
-cd backend && python3.13 -m py_compile app/**/*.py
+# Backend tests. Without LOOKOUT_DB_TESTS, database tests skip.
+cd backend && python tests/run.py
+# Everything, against an empty or existing database (migrated first). LOOKOUT_CI=1 fails on any skip.
+cd backend && LOOKOUT_DB_TESTS=1 DATABASE_URL=postgresql+asyncpg://... python tests/run.py
 
-# Backend — run with auto-reload (outside Docker)
-cd backend && uvicorn app.main:app --reload
+# Schema: migrations are the only way it changes
+cd backend && alembic revision --autogenerate -m "..." && alembic check
 
-# Frontend — lint
-cd frontend && npm run lint
+# Frontend type check and build
+cd frontend && npm run lint && npm run build
 
-# Frontend — production build check
-cd frontend && npm run build
-
-# Trigger all feed ingestion manually
-curl -X POST http://localhost:8000/api/v1/ingest/trigger
-
-# Trigger a single feed by ID
-curl -X POST http://localhost:8000/api/v1/feeds/<uuid>/trigger
+# Collect due feeds once (exit 1 if any failed)
+cd backend && python -m app.ingest [--feed NAME] [--force] [--list]
 ```
 
-No test suite is wired up yet. Backend syntax is validated with `py_compile`.
+Every API route except `/health` needs `Authorization: Bearer lk_...` (`python -m app.keys create NAME --role reader|analyst|admin`).
 
 ---
 
 ## Initial data
 
-There is no seed or sample intelligence. `ensure_default_feeds()` in `services/ingest/default_feeds.py` adds the default feeds when the `feeds` table is empty. Do not add mock records.
-
------------|-------|-------|
-| Actors    | 44    | Russian, Chinese, NK, Iranian, criminal/RaaS, and other APTs |
-| Campaigns | 9     | Each has an `"actor"` key matched by name in `seed_if_empty()` |
-| IOCs      | 29    | 7-tuple: `(type, value, confidence, tags, source, actor_name, campaign_name)` |
-| CVEs      | 80    | High-profile CVEs 2017–2024 |
-| News      | 15    | Representative threat intel articles |
-
-`seed_if_empty()` builds `actor_by_name` and `campaign_by_name` dicts after flushing actors/campaigns so that IOC foreign keys resolve correctly.
-
-Notable actors added: **Team PCP** — supply chain group targeting npm/PyPI and AI/ML platforms (CanisterWorm malware, audio steganography C2 evasion). Two campaigns: `ShadowCloud` and `Operation CanisterWorm`.
+There is no seed or sample intelligence. `ensure_default_feeds()` in `services/ingest/default_feeds.py` adds the default feeds; on a new install only feeds whose licence is `cleared` are switched on. Do not add mock records. Test fixtures are minimal synthetic feed bodies only.
 
 ---
 
@@ -87,26 +65,28 @@ Notable actors added: **Team PCP** — supply chain group targeting npm/PyPI and
 All source is under `backend/app/`.
 
 **Startup sequence** (`main.py` lifespan):
-1. `Base.metadata.create_all` — creates tables if missing (use Alembic for schema migrations in prod)
-2. `ensure_default_feeds()` — adds the default feeds if none exist
-3. `start_scheduler()` — starts APScheduler and immediately fires `run_all_feeds()` as a background asyncio task; thereafter runs every hour
+1. `ensure_schema()` (`db/migrate.py`): `alembic upgrade head` under an advisory lock; adopts and stamps databases built by the old `create_all` startup
+2. `ensure_default_feeds()`, then `licences.enforce()` (purges data from denied feeds)
+3. If `RUN_SCHEDULER` (default true): APScheduler plus an immediate `run_all_feeds()`
 
-**Request path**: `main.py` → `api/v1/router.py` → individual route files → models/services.
+**Request path**: `main.py` → `api/v1/router.py` (applies `core/auth.baseline`) → route files → models/services.
 
 **Key conventions**:
-- All DB access is async via SQLAlchemy 2.x `AsyncSession`. Route handlers receive it via `Depends(get_db)`.
-- Redis caching uses `services/cache.py` (`cache_get` / `cache_set`). Dashboard summary is cached for 120 s.
-- Feed API tokens are never returned in GET responses. They are stored encrypted in `feeds.api_token_encrypted` using Fernet (`services/token.py`). If `FEED_SECRET_KEY` is unset, a deterministic dev key is derived — tokens will not survive a key rotation.
-- New ingest handlers go in `services/ingest/`. The scheduler's `run_all_feeds()` dispatches on `feed.feed_type`; add a new branch there to support new types.
-- Pydantic v2 schemas live alongside routes in `schemas/`. `FeedOut` never exposes `api_token_encrypted`; it surfaces `has_token: bool` instead.
-- `GET /api/v1/iocs/summary` returns `{by_type: {ip: N, domain: N, ...}, total: N}` — declared **before** `/{ioc_id}` in `api/v1/iocs.py` to avoid path conflict. Schema: `IOCSummary` in `schemas/ioc.py`.
+- All DB access is async via SQLAlchemy 2.x `AsyncSession` (`Depends(get_db)`). The SIEM app and MCP server use `db/readonly.py` (read-only role, read-only transactions).
+- Write routes declare `Depends(require("admin"|"analyst"))`. The router-level baseline already demands a key for every route, and analyst for any write, so a new route cannot be left open by mistake.
+- Feed types live in `services/ingest/registry.py`: handler, pinned URLs/hosts for token-bearing types, licence (`cleared`/`assumed`/`denied` with the terms read), indicator source names, minimum fetch interval. Add a new connector there; the scheduler dispatches from it.
+- Every outbound request goes through `services/ingest/fetch.py` (`fetch_client()` + `fetch(..., expect=...)`): https only, public addresses only, checked redirects, size limit, block-page and truncation detection.
+- Every indicator goes through `store_indicators` (`services/lifecycle.py`), which runs `services/indicators/quality.qualify`: normalisation, MISP warninglists, per-source confidence (`indicators/policy.py`). Ingestors collect a whole run and store it in one transaction.
+- Lookups (web, SIEM, MCP) all call `services/lookup.py`. Do not add a second matcher.
+- The response cache (`services/cache.py`) uses Redis when `REDIS_URL` is set and process memory otherwise.
+- Feed text is untrusted: news is stored as plain text (`services/text.py`), links only if https on the publisher's site.
+- `GET /api/v1/iocs/summary` is declared before `/{ioc_id}` in `api/v1/iocs.py` to avoid a path conflict.
 
-**Adding a new data type** (e.g. malware samples):
-1. Add a SQLAlchemy model in `models/`
-2. Add it to `models/__init__.py`
-3. Add a Pydantic schema in `schemas/`
-4. Add route file in `api/v1/`, register it in `api/v1/router.py`
-5. Add a default feed in `services/ingest/default_feeds.py` if it has a source
+**Adding a new data type**:
+1. Add a SQLAlchemy model in `models/` and import it in `models/__init__.py`
+2. `alembic revision --autogenerate`, review it, and keep `alembic check` clean
+3. Add a Pydantic schema in `schemas/` and a route file in `api/v1/`, registered in `api/v1/router.py`
+4. Add a connector to the feed registry, with its licence, if it has a source
 
 ---
 
@@ -114,14 +94,14 @@ All source is under `backend/app/`.
 
 All source is under `frontend/`.
 
-**Data flow**: Pages → TanStack Query hooks (`lib/hooks/useQuery.ts`) → `lib/api.ts` fetch wrapper → FastAPI at `NEXT_PUBLIC_API_URL`.
+**Data flow**: Pages → TanStack Query hooks (`lib/hooks/useQuery.ts`) → `lib/api.ts` (adds the API key from sessionStorage; a 401 opens `ApiKeyGate`) → FastAPI at `NEXT_PUBLIC_API_URL`.
 
 **Key conventions**:
-- Every page is a `"use client"` component using TanStack Query. There is no server-side data fetching currently.
+- Every page is a `"use client"` component using TanStack Query.
 - All API types are defined in `types/index.ts` and must match the Pydantic response schemas.
-- `lib/utils.ts` provides `severityColor`, `severityBg`, `relativeTime`, and `truncate` — use these instead of inline logic.
-- The Globe card (`components/dashboard/GlobeCard.tsx`) dynamically imports `react-globe.gl` via `import()` because it depends on Three.js and cannot run server-side.
-- Theme is handled by `next-themes` with `attribute="class"`. Dark mode class is `dark`, light is the default (no class). CSS custom properties and `.light` / `.dark` class overrides live in `app/globals.css`.
+- `lib/utils.ts` provides `severityColor`, `severityBg`, `relativeTime`, `truncate`, `safeHref` and `defang`. External links must go through `safeHref`. Indicator values render through `components/IndicatorValue.tsx` (defanged, never a link).
+- `next.config.ts` sets the Content-Security-Policy. New external origins must be added there.
+- Theme is handled by `next-themes` with `attribute="class"`. CSS custom properties and `.light` / `.dark` overrides live in `app/globals.css`.
 
 **Adding a new page**:
 1. Create `app/<name>/page.tsx` as a `"use client"` component
@@ -134,13 +114,17 @@ All source is under `frontend/`.
 
 | Table           | Key columns / notes |
 |-----------------|---------------------|
-| `actors`        | APT/threat actor profiles; `mitre_group_id` links to ATT&CK |
+| `actors`        | Threat actor profiles; `mitre_group_id` links to ATT&CK |
 | `campaigns`     | Linked to `actors`; `target_sectors[]` and `target_regions[]` are Postgres arrays |
-| `iocs`          | Unique on `(type, value)`; `confidence` 0–100 |
-| `cves`          | Unique on `cve_id`; `kev_status` + `kev_due_date` from CISA |
-| `news`          | Unique on `url`; `extracted_actors/cves/malware` populated by regex in the RSS ingestor |
-| `relationships` | Generic source/target graph edges; no FK constraints, uses `source_type`+`source_id` pattern |
-| `feeds`         | Drives the scheduler; `api_token_encrypted` is Fernet-encrypted; upserts use `on_conflict_do_update` |
+| `iocs`          | Unique on `(type, value)`; `network` (cidr, GiST) for netblocks; `last_listed_at` drives expiry; trigram index on `value` |
+| `ioc_sources`   | One row per provider: confidence, `threat_type`, `families`, `actors`, `campaigns`, first/last recorded |
+| `ioc_reviews`   | Analyst decisions with `reviewer` |
+| `cves`          | Unique on `cve_id`; `kev_status` + `kev_due_date` from CISA; `cve_context` holds EPSS and OSV |
+| `news`          | Unique on `url` (https link or `urn:lookout:article:...`); plain-text title and summary |
+| `feeds`         | Drives the scheduler; `api_token_encrypted` (Fernet), `last_attempt_at`, `last_run_stats` |
+| `warninglists`  | MISP warninglists used to suppress and tag indicators |
+| `api_keys`      | Named keys with a role; only the SHA-256 is stored |
+| `relationships` | Generic source/target graph edges; no FK constraints |
 
 ---
 
