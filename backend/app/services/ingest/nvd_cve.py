@@ -78,7 +78,7 @@ async def run_nvd_cve_ingest(url: str, token: str | None = None) -> dict:
     async with fetch_client(timeout=60) as client:
         while True:
             params = {**base_params, "startIndex": start_index}
-            data = (await fetch(client, url, params=params, headers=headers)).json()
+            data = (await fetch(client, url, params=params, headers=headers, expect="json")).json()
 
             if total_results is None:
                 total_results = data.get("totalResults", 0)

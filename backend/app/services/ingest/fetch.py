@@ -5,8 +5,13 @@
   parameters (which carry API keys) are not sent on to a different host.
 - Responses are read up to a size limit.
 - 429 and 5xx responses are retried with backoff.
+- ``expect`` says what the body should be. An HTML page where data was expected (a proxy
+  block page served with status 200) or an incomplete body raises instead of being parsed.
 """
 import asyncio
+import csv
+import io
+import json
 import logging
 import ssl
 
@@ -15,6 +20,8 @@ import httpx
 from app.services.net import check_url
 
 logger = logging.getLogger(__name__)
+# httpx logs every request URL at INFO. Some providers take the API key in the URL.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 MAX_BYTES = 100 * 1024 * 1024
 MAX_REDIRECTS = 5
@@ -24,6 +31,50 @@ CREDENTIAL_HEADERS = ("authorization", "key", "apikey", "auth-key", "x-otx-api-k
 
 class ResponseTooLarge(ValueError):
     pass
+
+
+class BadResponse(ValueError):
+    pass
+
+
+class BlockPage(BadResponse):
+    pass
+
+
+class Truncated(BadResponse):
+    pass
+
+
+def check_body(resp: httpx.Response, expect: str) -> None:
+    """Raise if the body is not the kind of document the feed publishes."""
+    body = resp.content
+    host = resp.url.host
+    if not body.strip():
+        raise Truncated(f"{host} returned an empty body")
+    head = body[:1024].lstrip().lower()
+    html = head.startswith((b"<!doctype html", b"<html")) or b"<html" in head[:256]
+    declared_html = resp.headers.get("content-type", "").startswith("text/html") and head.startswith(b"<")
+    if expect != "html" and (html or declared_html):
+        raise BlockPage(f"{host} returned an HTML page where {expect} was expected "
+                        "(often a proxy block or login page)")
+    if expect == "json":
+        try:
+            json.loads(body)
+        except ValueError as exc:
+            raise Truncated(f"{host} returned JSON that does not parse (truncated?): {exc}") from None
+    elif expect == "xml":
+        if not head.startswith((b"<?xml", b"<rss", b"<feed", b"<rdf")):
+            raise BadResponse(f"{host} did not return an XML feed")
+    elif expect == "csv":
+        text = resp.text
+        if not text.endswith("\n"):
+            # The last record must be as complete as the others.
+            rows = [r for r in csv.reader(io.StringIO(text)) if r and not r[0].startswith("#")]
+            if len(rows) > 1 and len(rows[-1]) < len(rows[-2]):
+                raise Truncated(f"{host} returned a CSV whose last record is incomplete")
+    elif expect == "gzip":
+        if not body.startswith(b"\x1f\x8b"):
+            raise BadResponse(f"{host} did not return a gzip file")
 
 
 def _ssl_context():
@@ -62,8 +113,11 @@ async def _read(resp: httpx.Response, max_bytes: int) -> httpx.Response:
 
 async def fetch(client: httpx.AsyncClient, url: str, *, method: str = "GET", params=None, headers=None,
                 json=None, attempts: int = 4, max_bytes: int = MAX_BYTES,
-                raise_for_status: bool = True) -> httpx.Response:
-    """Request a URL and return the fully read response."""
+                raise_for_status: bool = True, expect: str | None = None) -> httpx.Response:
+    """Request a URL and return the fully read response.
+
+    ``expect`` is one of json, csv, xml, gzip, text or html. Checked on 2xx responses only.
+    """
     for attempt in range(1, attempts + 1):
         target, verb, extra_params, extra_headers, body = httpx.URL(url), method, params, headers, json
         for _ in range(MAX_REDIRECTS + 1):
@@ -97,4 +151,6 @@ async def fetch(client: httpx.AsyncClient, url: str, *, method: str = "GET", par
         await asyncio.sleep(delay)
     if raise_for_status:
         resp.raise_for_status()
+    if expect and resp.is_success:
+        check_body(resp, expect)
     return resp

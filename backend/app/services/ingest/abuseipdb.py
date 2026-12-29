@@ -16,7 +16,7 @@ async def run_abuseipdb_ingest(url: str, token: str | None = None) -> dict:
     async with fetch_client(timeout=30) as client:
         response = await fetch(
             client, URL, headers={"Key": token, "Accept": "application/json"},
-            params={"limit": 500, "confidenceMinimum": 90},
+            params={"limit": 500, "confidenceMinimum": 90}, expect="json",
         )
         reports = response.json()["data"]
 

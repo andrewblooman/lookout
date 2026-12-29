@@ -77,6 +77,31 @@ keys. Docker creates it when the database volume is first initialised. For an ex
 one you run yourself, run `backend/scripts/siem_role.sql` (instructions in the file) and set
 `SIEM_DATABASE_URL`.
 
+### Indicator quality
+
+Every indicator passes one gate (`services/indicators/quality.py`) before it is stored:
+
+- **Normalised** (`normalise.py`): IPs are canonical and must be public. Domains are IDNA, lower case,
+  and must have a public suffix. URLs must be http(s) with a valid host. Hashes are checked for length
+  and hex. `ip:port` is split and both parts checked. Anything that fails is dropped and counted by
+  reason.
+- **Checked against the MISP warninglists** (CC0, refreshed daily by the *MISP Warninglists* feed):
+  special-use ranges, the Tranco top 10k domains (exact match) and public DNS resolvers are dropped.
+  Addresses in AWS, GCP, Azure, Oracle, Cloudflare, Akamai or Fastly ranges are kept, tagged
+  `shared-infra:<list>` and capped at confidence 40. If the lists are missing or more than 7 days old,
+  nothing is stored.
+- **Scored** by one policy per source (`policy.py`). OTX is capped at 40 and only TLP:CLEAR, WHITE
+  or GREEN pulses are read.
+
+Each feed run records what it received, kept and dropped (`feeds.last_run_stats`, shown on the
+Feeds page). Responses are checked before parsing: an HTML page where CSV or JSON was expected (a
+proxy block page), an empty or truncated body, or one over the size limit fails the run. Nothing
+from a failed run is stored.
+
+Since 21 October 2026, abuse.ch serves URLhaus and ThreatFox exports only with an Auth-Key. The URLhaus
+feed now uses `https://urlhaus-api.abuse.ch/v2/files/exports/recent.csv`. Add a free key from
+https://auth.abuse.ch/ to enable it.
+
 | Service   | URL                        |
 |-----------|----------------------------|
 | Frontend  | http://localhost:3000      |

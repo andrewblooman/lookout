@@ -31,7 +31,7 @@ def _cvss_to_severity(score: float | None) -> str:
 async def run_cisa_ingest(url: str) -> dict:
     logger.info("Starting CISA KEV ingest from %s", url)
     async with fetch_client(timeout=30) as client:
-        resp = await fetch(client, url)
+        resp = await fetch(client, url, expect="json")
         data = resp.json()
 
     vulns = data.get("vulnerabilities", [])

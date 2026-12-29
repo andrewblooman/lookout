@@ -147,6 +147,15 @@ function FeedRow({ feed }: { feed: Feed }) {
       <td className="px-4 py-4 text-xs text-slate-500">{feed.poll_interval_hours}h</td>
       <td className="px-4 py-4 text-xs text-slate-500">
         {feed.last_ingested_at ? relativeTime(feed.last_ingested_at) : "Never"}
+        {feed.last_run_stats && (
+          <p
+            className="mt-0.5 text-slate-600"
+            title={Object.entries(feed.last_run_stats.dropped).map(([reason, n]) => `${reason}: ${n}`).join("\n") || "Nothing dropped"}
+          >
+            {feed.last_run_stats.accepted}/{feed.last_run_stats.received} kept
+            {feed.last_run_stats.shared_infra ? ` · ${feed.last_run_stats.shared_infra} shared infra` : ""}
+          </p>
+        )}
       </td>
       <td className="px-4 py-4">
         {feed.last_error ? (

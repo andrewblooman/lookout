@@ -172,11 +172,11 @@ async def run_crowdstrike_ingest(url: str) -> dict:
     base_url = url.rstrip("/") + "/"
     limit = asyncio.Semaphore(3)
     async with fetch_client(timeout=30, headers={"User-Agent": "Lookout-ThreatIntel/1.0"}) as client:
-        adversaries = parse_index((await fetch(client, base_url)).text, base_url)
+        adversaries = parse_index((await fetch(client, base_url, expect="html")).text, base_url)
 
         async def load(row):
             async with limit:
-                return row | parse_panel((await fetch(client, row["panel"])).text)
+                return row | parse_panel((await fetch(client, row["panel"], expect="html")).text)
 
         # Without its aliases an adversary could be duplicated, so any failure stops the import.
         adversaries = await asyncio.gather(*map(load, adversaries))

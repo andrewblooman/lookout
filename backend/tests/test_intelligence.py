@@ -13,6 +13,8 @@ from app.models import IOC
 from app.services.geography import address, country
 from app.services.lifecycle import store_indicators, provider
 
+from support import with_warninglists
+
 
 class GeographyTests(unittest.TestCase):
     def test_normalisation(self):
@@ -36,6 +38,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.conn = await engine.connect()
         self.transaction = await self.conn.begin()
         self.db = AsyncSession(bind=self.conn, join_transaction_mode="create_savepoint", expire_on_commit=False)
+        with_warninglists(self)
 
     async def asyncTearDown(self):
         await self.db.close()
@@ -44,7 +47,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         await engine.dispose()
 
     async def test_lifecycle(self):
-        value = str(uuid.uuid4()) + ".invalid"
+        value = str(uuid.uuid4()) + ".lookout-test.net"
         data = dict(type="domain", value=value, source="one", confidence=80)
         now = datetime.now(timezone.utc)
         for age, expected in [(100, "expired"), (80, "aging"), (1, "active")]:
@@ -64,6 +67,28 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(record["ioc"].sources, ["one", "two"])
         self.assertEqual(len(record["reviews"]), 4)
         self.assertEqual({r.reviewer for r in record["reviews"]}, {"alice"})
+
+    async def test_context_and_search(self):
+        from sqlalchemy import text
+        from app.api.v1.iocs import list_iocs
+        name = f"{uuid.uuid4().hex[:12]}_x.lookout-test.net"
+        await store_indicators(self.db, [dict(type="domain", value=name, source="threatfox", confidence=90,
+                                              threat_type="botnet_cc", families=["Lumma Stealer"], tags=["t"])])
+        await store_indicators(self.db, [dict(type="domain", value=name, source="alienvault_otx",
+                                              actors=["APT-Example"], families=["LummaC2"])])
+        found = await list_iocs(skip=0, limit=20, type=None, state=None, corroborated=False, min_confidence=0,
+                                q=name[:14], actor_id=None, campaign_id=None, db=self.db)
+        item = next(i for i in found.items if i.value == name)
+        self.assertEqual((item.threat_types, item.families, item.actors),
+                         (["botnet_cc"], ["Lumma Stealer", "LummaC2"], ["APT-Example"]))
+        # LIKE wildcards in the search are literal: "_" matches only an underscore.
+        wild = await list_iocs(skip=0, limit=20, type=None, state=None, corroborated=False, min_confidence=0,
+                               q=name[:12] + "%", actor_id=None, campaign_id=None, db=self.db)
+        self.assertEqual(wild.total, 0)
+        await self.db.execute(text("SET LOCAL enable_seqscan = off"))
+        plan = "\n".join(r[0] for r in await self.db.execute(
+            text("EXPLAIN SELECT id FROM iocs WHERE value ILIKE '%lookout-test%'")))
+        self.assertIn("ix_iocs_value_trgm", plan)
 
     async def test_graph(self):
         graph = await get_graph(q="", focus=None, days=0, db=self.db)

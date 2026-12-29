@@ -12,6 +12,7 @@ class IOC(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     type: Mapped[str] = mapped_column(String, nullable=False)
     value: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    # The trigram index on value (ix_iocs_value_trgm) is created in app/db/search_index.py.
     confidence: Mapped[int] = mapped_column(Integer, default=50)
     first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -29,6 +30,11 @@ class IOCSource(Base):
     first_recorded: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_recorded: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     confidence: Mapped[int]
+    # Structured context as this provider published it.
+    threat_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    families: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, server_default="{}")
+    actors: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, server_default="{}")
+    campaigns: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, server_default="{}")
 
 
 class IOCReview(Base):
