@@ -275,3 +275,49 @@ export interface Profile {
   priorities: string[];
   technologies: string[];
 }
+
+export interface LookupMatch {
+  id: string;
+  type: string;
+  value: string;
+  match: string;
+  status: string;
+  effective_confidence: number;
+  sources: string[];
+  shared_infrastructure: string | null;
+}
+
+export interface LookupResult {
+  input: string;
+  type: string | null;
+  value: string | null;
+  error?: string;
+  listed?: boolean;
+  max_effective_confidence?: number;
+  sources?: string[];
+  threat_types?: string[];
+  families?: string[];
+  actors?: string[];
+  campaigns?: string[];
+  shared_infrastructure?: string[];
+  analyst_decisions?: string[];
+  matches?: LookupMatch[];
+  found?: boolean;
+  cve?: { kev: boolean; epss: number | null; packages: string[] } | null;
+}
+
+export interface StoreFeed {
+  name: string;
+  feed_type: string;
+  provides: "indicators" | "vulnerabilities";
+  last_success: string | null;
+  last_attempt: string | null;
+  failing: boolean;
+  stale: boolean;
+}
+
+export interface LookupResponse {
+  results: LookupResult[];
+  store: { checked_at: string; indicators: string; vulnerabilities: string; feeds: StoreFeed[] };
+  notes: string[];
+}

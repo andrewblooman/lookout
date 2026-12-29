@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard, Users, Shield, Bug, Newspaper, Rss, Menu, X,
-  Network, FileText, Crosshair, Binoculars,
+  Network, FileText, Crosshair, Binoculars, Search,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
@@ -21,6 +21,7 @@ const NAV = [
     { href: "/campaigns", icon: Crosshair, label: "Campaigns" },
   ] },
   { title: "Technical", items: [
+    { href: "/lookup", icon: Search, label: "Lookup" },
     { href: "/iocs", icon: Shield, label: "IOCs" },
     { href: "/cves", icon: Bug, label: "CVEs" },
   ] },
