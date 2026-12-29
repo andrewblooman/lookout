@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Package mirrors: set the repository variables PIP_INDEX_URL and NPM_CONFIG_REGISTRY to use an
+# internal mirror. Nothing is set when they are empty, so pip and npm use their own defaults.
+
+jobs:
+  backend:
+    name: Backend (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.15"]
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_USER: lookout
+          # A throwaway database reachable only from this job, so it needs no credentials.
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: lookout
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U lookout" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:8.12-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://lookout@localhost:5432/lookout
+      REDIS_URL: redis://localhost:6379/0
+      LOOKOUT_DB_TESTS: "1"
+      # A skipped test fails the run.
+      LOOKOUT_CI: "1"
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the package mirror if one is configured
+        env:
+          MIRROR: ${{ vars.PIP_INDEX_URL }}
+        run: if [ -n "$MIRROR" ]; then echo "PIP_INDEX_URL=$MIRROR" >> "$GITHUB_ENV"; fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - name: Migrations build the schema and match the models
+        run: |
+          alembic upgrade head
+          alembic check
+      - name: Tests
+        run: python tests/run.py
+      - name: The SIEM role script applies and the role cannot write
+        run: |
+          psql -h localhost -U lookout -d lookout -v ON_ERROR_STOP=1 -v siem_password="$(openssl rand -hex 16)" \
+            -f scripts/siem_role.sql
+          if psql -h localhost -U lookout_siem -d lookout -c "DELETE FROM iocs" 2>/dev/null; then
+            echo "lookout_siem could write"; exit 1
+          fi
+          psql -h localhost -U lookout_siem -d lookout -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM iocs"
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the package mirror if one is configured
+        env:
+          MIRROR: ${{ vars.NPM_CONFIG_REGISTRY }}
+        run: if [ -n "$MIRROR" ]; then echo "NPM_CONFIG_REGISTRY=$MIRROR" >> "$GITHUB_ENV"; fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --legacy-peer-deps
+      - name: Type check
+        run: npm run lint
+      - name: Build
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"

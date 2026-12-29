@@ -20,8 +20,9 @@ def upgrade():
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("last_used_at", sa.DateTime(timezone=True)),
         sa.Column("revoked_at", sa.DateTime(timezone=True)),
+        if_not_exists=True,
     )
-    op.add_column("ioc_reviews", sa.Column("reviewer", sa.String()))
+    op.add_column("ioc_reviews", sa.Column("reviewer", sa.String()), if_not_exists=True)
     install_grants(op.get_bind())
 
 
