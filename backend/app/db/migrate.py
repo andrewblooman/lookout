@@ -33,6 +33,8 @@ _LEGACY_COLUMNS = [
     "ALTER TABLE ioc_sources ADD COLUMN IF NOT EXISTS campaigns varchar[] NOT NULL DEFAULT '{}'",
     "ALTER TABLE feeds ADD COLUMN IF NOT EXISTS last_run_stats jsonb",
     "ALTER TABLE feeds ADD COLUMN IF NOT EXISTS last_attempt_at timestamptz",
+    "ALTER TABLE iocs ADD COLUMN IF NOT EXISTS network cidr",
+    "CREATE INDEX IF NOT EXISTS ix_iocs_network ON iocs USING gist (network inet_ops)",
 ]
 
 

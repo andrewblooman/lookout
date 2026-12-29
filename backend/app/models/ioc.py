@@ -1,13 +1,18 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import String, DateTime, Integer, func, ForeignKey, ARRAY, UniqueConstraint
+from sqlalchemy import String, DateTime, Integer, func, ForeignKey, ARRAY, Index, UniqueConstraint
+from sqlalchemy.dialects.postgresql import CIDR
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 
 
 class IOC(Base):
     __tablename__ = "iocs"
-    __table_args__ = (UniqueConstraint("type", "value", name="uq_ioc_type_value"),)
+    __table_args__ = (
+        UniqueConstraint("type", "value", name="uq_ioc_type_value"),
+        # Containment search (network >>= address) for netblock indicators.
+        Index("ix_iocs_network", "network", postgresql_using="gist", postgresql_ops={"network": "inet_ops"}),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     type: Mapped[str] = mapped_column(String, nullable=False)
@@ -20,6 +25,8 @@ class IOC(Base):
     campaign_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("campaigns.id"), nullable=True)
     source: Mapped[str | None] = mapped_column(String, nullable=True)
     tags: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
+    # Set only for type "cidr": the same value as a network, so lookups can test containment.
+    network: Mapped[str | None] = mapped_column(CIDR, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

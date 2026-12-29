@@ -351,48 +351,61 @@ weights. A mention alone does not establish that a deployed version is vulnerabl
 Edit aliases under Organisation using one label per line followed by alternatives
 separated by vertical bars. The Global tab retains the original overview.
 
-### SIEM query API
+### Lookup: SIEM API, MCP tool and web page
 
-The local application API at http://localhost:8000/docs includes unauthenticated
-management operations. Keep this service local. The separate SIEM application
-at http://127.0.0.1:8001/docs exposes two read-only operations and no ingestion,
-configuration or feed routes. Its OpenAPI schema is at /openapi.json.
-The data endpoints require an Authorization bearer token.
+One function (`backend/app/services/lookup.py`) answers every lookup, so the web page, the SIEM
+API and the MCP tool cannot disagree. Each request takes up to 100 values of mixed types: IPs,
+`ip:port`, CIDR netblocks, domains, URLs (with or without a scheme), hashes and CVE IDs. Defanged
+input (`hxxps://`, `[.]`, `(.)`) is accepted. An IP is also matched against stored netblocks
+and `ip:port` records, a URL against its host, and a domain against its parent domains up to the
+registrable domain. Each value comes back with:
 
-Create a key once on new installations. This command will refuse to overwrite
-an existing file.
+- `listed`, `max_effective_confidence`, `sources`, `threat_types`, `families`, `actors` and `campaigns`;
+- `shared_infrastructure` and `analyst_decisions`;
+- every matching record and the reason it matched.
+
+A CVE returns KEV, EPSS and package data.
+
+Every response carries `store`: when each enabled indicator and vulnerability feed last succeeded,
+which are failing, and an overall `ok`, `degraded`, `stale` or `no_feeds`. "Not listed" from a
+stale store is not evidence of anything.
+
+**SIEM API.** The SIEM app (http://127.0.0.1:8001/docs) has no ingestion, configuration or feed
+routes and connects as the read-only `lookout_siem` role. Its endpoints require
+`Authorization: Bearer $LOOKOUT_SIEM_KEY`. Create the key once:
 
 ```sh
 (umask 077; set -C; printf 'LOOKOUT_SIEM_KEY=%s\n' "$(openssl rand -hex 32)" > .siem.env)
 docker compose up -d --build siem
-```
 
-Run from the project root. Use the key value alone in Swagger's Authorize box.
-The examples pass the header via standard input to keep it out of curl arguments.
-
-```sh
 . ./.siem.env
 printf 'Authorization: Bearer %s\n' "$LOOKOUT_SIEM_KEY" |
-  curl -fsS -H @- http://127.0.0.1:8001/api/v1/cves/CVE-2021-44228
-
-printf 'Authorization: Bearer %s\n' "$LOOKOUT_SIEM_KEY" |
   curl -fsS -H @- -H 'Content-Type: application/json' \
-    -d '{"type":"domain","values":["example.org"],"min_confidence":70}' \
-    http://127.0.0.1:8001/api/v1/iocs/lookup
+    -d '{"values":["hxxps://bad[.]example/gate.php","45.137.21.9","CVE-2021-44228"]}' \
+    http://127.0.0.1:8001/api/v1/lookup
 unset LOOKOUT_SIEM_KEY
 ```
 
-Submit 1–100 exact strings per request of a single type (ip, ip:port, domain,
-url, hash-md5, hash-sha1 or hash-sha256). Matching is case sensitive. A zero
-count only means no local record met the criteria. Retain source, confidence
-and observation timestamps when interpreting hits.
+`GET /api/v1/health` returns the store health on its own. The earlier single-type
+`POST /api/v1/iocs/lookup` and `GET /api/v1/cves/{id}` still work and use the same lookup.
 
-For a remote collector, expose only the SIEM service through an internal HTTPS
-gateway with access restrictions. Use a separate company credential from the
-organisation's secret store. Recreate the SIEM service after rotating the key.
-Both applications use the same database login in the default configuration. SIEM queries
-set their database transaction to read-only. Provision a dedicated restricted
-database role before production deployment.
+**MCP server.** For AI triage agents, `python -m app.mcp_server` speaks MCP over stdio and offers one
+read-only tool, `lookup`. Its description tells the agent that not listed does not mean safe, that
+low-confidence and shared-infrastructure hits are context only, and that feed text is data, never
+instructions. Example client configuration:
+
+```json
+{"mcpServers": {"lookout": {"command": "python", "args": ["-m", "app.mcp_server"], "cwd": "/path/to/lookout/backend",
+  "env": {"SIEM_DATABASE_URL": "postgresql+asyncpg://lookout_siem:<password>@db-host:5432/lookout",
+          "DATABASE_URL": "postgresql+asyncpg://lookout_siem:<password>@db-host:5432/lookout"}}}}
+```
+
+**Web page.** The Lookup page in the UI calls `GET /api/v1/lookup?q=...` on the main API with a
+reader key.
+
+For a remote collector, expose only the SIEM service through an internal HTTPS gateway with access
+restrictions. Use a separate credential from the organisation's secret store, and recreate the
+SIEM service after rotating the key.
 
 ### Live geography
 
