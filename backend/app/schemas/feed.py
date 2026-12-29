@@ -43,6 +43,7 @@ class FeedOut(BaseModel):
     last_ingested_at: datetime | None
     last_error: str | None
     last_run_stats: dict | None = None
+    licence: str = "denied"
     created_at: datetime
 
 
@@ -57,3 +58,8 @@ class FeedTypeOut(BaseModel):
     token: str | None
     urls: list[str]
     hosts: list[str]
+    licence: str
+    licence_note: str
+    licence_terms: str
+    licence_checked: str
+    min_interval_hours: int

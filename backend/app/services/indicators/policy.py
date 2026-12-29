@@ -27,6 +27,22 @@ SOURCES: dict[str, SourcePolicy] = {
     "shodan": SourcePolicy(default=50, cap=60),
     # Vendor-published STIX indicators.
     "wiz": SourcePolicy(default=75, cap=75),
+    # Investigated netblocks run by criminals or bulletproof hosters.
+    "spamhaus_drop": SourcePolicy(default=85, cap=85),
+    # Confirmed botnet controllers.
+    "feodo_tracker": SourcePolicy(default=85, cap=85),
+    "sslbl": SourcePolicy(default=80, cap=80),
+    # Indicators lifted from published reports, often months old by the time they are listed.
+    "circl_osint": SourcePolicy(default=50, cap=60),
+    "botvrij": SourcePolicy(default=50, cap=60),
+    # Phishing domains, checked active by the project.
+    "phishing_database": SourcePolicy(default=60, cap=60),
+    # Hosts seen attacking honeypots or sensors: scanners, brute-forcers, compromised machines.
+    # Useful context for an alert, weak evidence of targeted activity.
+    "et_compromised": SourcePolicy(default=45, cap=45),
+    "dshield": SourcePolicy(default=40, cap=40),
+    "cins_army": SourcePolicy(default=40, cap=40),
+    "blocklist_de": SourcePolicy(default=40, cap=40),
 }
 UNKNOWN = SourcePolicy(default=30, cap=50)
 

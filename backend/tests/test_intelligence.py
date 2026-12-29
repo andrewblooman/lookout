@@ -3,7 +3,7 @@ import unittest
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.graph import get_graph
 from app.api.v1.iocs import history, Review, review
@@ -53,6 +53,8 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         for age, expected in [(100, "expired"), (80, "aging"), (1, "active")]:
             await store_indicators(self.db, [dict(data, last_seen=now - timedelta(days=age))])
             uid = await self.db.scalar(select(IOC.id).where(IOC.value == value))
+            # Expiry counts from the last listing. Pretend this feed last listed it `age` days ago.
+            await self.db.execute(update(IOC).where(IOC.id == uid).values(last_listed_at=now - timedelta(days=age)))
             item = (await history(uid, self.db))["ioc"]
             self.assertEqual(item.status, expected)
             if age == 100:

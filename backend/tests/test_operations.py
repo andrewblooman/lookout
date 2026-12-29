@@ -96,7 +96,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(version, ScriptDirectory.from_config(alembic_config()).get_current_head())
 
     async def test_one_run_per_feed_across_processes(self):
-        feed = SimpleNamespace(id=uuid.uuid4(), name="locked", api_token_encrypted=None)
+        feed = SimpleNamespace(id=uuid.uuid4(), name="locked", feed_type="spamhaus_drop", api_token_encrypted=None)
         async with engine.connect() as other:
             await other.execute(text("SELECT pg_advisory_lock(hashtext(:k))"), {"k": f"feed:{feed.id}"})
             with patch.object(scheduler, "_dispatch_feed", AsyncMock()) as dispatch:
