@@ -14,6 +14,8 @@ import {
 import type { Actor, Campaign, Malware } from "@/types";
 import { api } from "@/lib/api";
 import { IndicatorReview } from "./IndicatorReview";
+import { safeHref } from "@/lib/utils";
+import { IndicatorValue } from "@/components/IndicatorValue";
 
 const routes = { actor: "apts", campaign: "campaigns", malware: "malware" };
 const titles = {
@@ -55,7 +57,7 @@ type Evidence = {
 };
 
 const date = (value?: string | null) => value?.slice(0, 10);
-const safe = (url: string) => /^https?:\/\//i.test(url);
+const safe = (url: string) => safeHref(url) !== undefined;
 
 function Tags({ values }: { values: string[] }) {
   return (
@@ -426,9 +428,7 @@ export function IntelligenceProfile({
                             className="block w-full text-left py-3 hover:text-cyan-400"
                             onClick={() => setReview(v.id)}
                           >
-                            <span className="break-all font-mono text-xs">
-                              {v.value}
-                            </span>
+                            <IndicatorValue value={v.value} copy={false} className="text-xs" />
                             <span className="text-xs block text-slate-400">
                               {v.type} · {v.status} · {v.reason} ·{" "}
                               {v.sources.join(", ")}
@@ -445,7 +445,7 @@ export function IntelligenceProfile({
                             className="py-3 text-xs font-mono break-all"
                           >
                             <span className="text-slate-400">{v.type} · </span>
-                            {v.value}
+                            <IndicatorValue value={v.value} />
                           </div>
                         ),
                     )}

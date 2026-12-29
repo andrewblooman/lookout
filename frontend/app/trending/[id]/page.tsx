@@ -6,7 +6,8 @@ import { useTrendDetail } from "@/lib/hooks/useQuery";
 import {
   ArrowLeft, ExternalLink, TrendingUp, Users, Bug, Shield, AlertTriangle
 } from "lucide-react";
-import { cn, relativeTime, truncate } from "@/lib/utils";
+import { cn, relativeTime, truncate, safeHref } from "@/lib/utils";
+import { IndicatorValue } from "@/components/IndicatorValue";
 
 const SEVERITY_STYLE: Record<string, string> = {
   critical: "bg-red-500/15 text-red-400 border-red-500/25",
@@ -120,7 +121,7 @@ export default function TrendDetailPage() {
               <div className="flex items-start gap-3 justify-between">
                 <div className="flex-1 min-w-0">
                   <a
-                    href={article.url}
+                    href={safeHref(article.url)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 text-sm font-medium text-cyan-400 hover:text-cyan-300 transition-colors group"
@@ -251,7 +252,7 @@ export default function TrendDetailPage() {
                       </span>
                     </td>
                     <td className="px-4 py-2.5 font-mono text-slate-300 max-w-xs">
-                      <span className="truncate block">{ioc.value}</span>
+                      <IndicatorValue value={ioc.value} />
                     </td>
                     <td className="px-4 py-2.5">
                       <div className="flex items-center gap-1.5">
