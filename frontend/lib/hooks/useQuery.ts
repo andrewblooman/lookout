@@ -1,7 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery as useTanQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type {
-  Actor, TopActor, Campaign, IOC, CVE, NewsArticle, Feed,
+  Actor, TopActor, Campaign, IOC, CVE, NewsArticle, Feed, FeedType,
   DashboardSummary, HeatmapPoint, Paginated, IOCSummary,
   GraphData, Report, ReportCreate,
   TrendingAttack, Malware,
@@ -112,6 +112,13 @@ export const useFeeds = () =>
   useTanQuery<Paginated<Feed>>({
     queryKey: ["feeds"],
     queryFn: () => api.get("/api/v1/feeds"),
+  });
+
+export const useFeedTypes = () =>
+  useTanQuery<FeedType[]>({
+    queryKey: ["feed-types"],
+    queryFn: () => api.get("/api/v1/feeds/types"),
+    staleTime: Infinity,
   });
 
 export const useCreateFeed = () => {

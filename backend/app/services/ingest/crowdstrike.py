@@ -7,14 +7,13 @@ import re
 import uuid
 from collections import Counter
 
-import httpx
 from sqlalchemy import select
 
 from app.db.session import AsyncSessionLocal
 from app.models import Actor, EntityEvidence
 from app.services.geography import country
 from app.services.ingest.campaign_store import EntityIndex, merge_rows
-from app.services.ingest.fetch import fetch
+from app.services.ingest.fetch import fetch, fetch_client
 from app.services.ingest.malpedia import country_name
 
 logger = logging.getLogger(__name__)
@@ -172,7 +171,7 @@ async def run_crowdstrike_ingest(url: str) -> dict:
     logger.info("Starting CrowdStrike adversary ingest")
     base_url = url.rstrip("/") + "/"
     limit = asyncio.Semaphore(3)
-    async with httpx.AsyncClient(timeout=30, headers={"User-Agent": "Lookout-ThreatIntel/1.0"}) as client:
+    async with fetch_client(timeout=30, headers={"User-Agent": "Lookout-ThreatIntel/1.0"}) as client:
         adversaries = parse_index((await fetch(client, base_url)).text, base_url)
 
         async def load(row):

@@ -2,9 +2,8 @@
 import logging
 import uuid
 from collections import defaultdict
-from urllib.parse import quote, urlparse, urlunparse
+from urllib.parse import quote, urlparse
 
-import httpx
 import pycountry
 from sqlalchemy import select
 
@@ -12,7 +11,7 @@ from app.db.session import AsyncSessionLocal
 from app.models import Actor, EntityEvidence, Malware
 from app.services.ingest.attack_evidence import category
 from app.services.ingest.campaign_store import EntityIndex, merge_rows
-from app.services.ingest.fetch import fetch
+from app.services.ingest.fetch import fetch, fetch_client
 from app.services.lifecycle import parse_timestamp
 
 logger = logging.getLogger(__name__)
@@ -45,17 +44,10 @@ _MOTIVATION_MAP = {
 
 
 def _derive_base_url(url: str) -> str:
-    parsed = urlparse(url)
-    if not parsed.scheme or not parsed.netloc:
-        return _BASE
-
-    path = parsed.path.rstrip("/")
-    if path.endswith("/api"):
-        path = path[:-4]
-    if "/api/" in path:
-        path = path.split("/api/")[0]
-
-    return urlunparse(parsed._replace(path=path, params="", query="", fragment="")).rstrip("/") or _BASE
+    # The token is sent to this host, so only Malpedia itself is accepted.
+    if url and urlparse(url).netloc not in ("", urlparse(_BASE).netloc):
+        raise ValueError(f"Malpedia feeds must use {_BASE}")
+    return _BASE
 
 
 def _normalize_motivation(raw: str | list[str] | None) -> str | None:
@@ -81,8 +73,8 @@ def _references(urls):
     ]
 
 
-async def _get(client, url):
-    data = (await fetch(client, url)).json()
+async def _get(client, url, headers=None):
+    data = (await fetch(client, url, headers=headers)).json()
     if not isinstance(data, dict) or not data:
         raise ValueError(f"Malpedia returned no records from {url}")
     return data
@@ -224,9 +216,9 @@ async def run_malpedia_ingest(url: str, token: str | None = None) -> dict:
     base_url = _derive_base_url(url)
     headers = {"Authorization": f"Bearer {token}"} if token else {}
 
-    async with httpx.AsyncClient(timeout=90, headers=headers) as client:
-        actors = await _get(client, f"{base_url}/api/get/actors")
-        families = await _get(client, f"{base_url}/api/get/families")
+    async with fetch_client(timeout=90) as client:
+        actors = await _get(client, f"{base_url}/api/get/actors", headers)
+        families = await _get(client, f"{base_url}/api/get/families", headers)
 
     async with AsyncSessionLocal() as db:
         result = await import_malpedia(db, actors, families, base_url)

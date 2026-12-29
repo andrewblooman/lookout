@@ -2,7 +2,7 @@
 import logging
 from datetime import datetime, timezone
 
-import httpx
+from app.services.ingest.fetch import fetch, fetch_client
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
@@ -30,9 +30,8 @@ def _cvss_to_severity(score: float | None) -> str:
 
 async def run_cisa_ingest(url: str) -> dict:
     logger.info("Starting CISA KEV ingest from %s", url)
-    async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.get(url)
-        resp.raise_for_status()
+    async with fetch_client(timeout=30) as client:
+        resp = await fetch(client, url)
         data = resp.json()
 
     vulns = data.get("vulnerabilities", [])

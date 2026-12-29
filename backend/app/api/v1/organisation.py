@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import require
 from app.db.session import get_db
 from app.models.cve import Organisation, OrganisationDetails
 
@@ -26,7 +27,7 @@ async def profile(db: AsyncSession = Depends(get_db)) -> Profile:
     return Profile(technologies=org.technologies if org else [], **(context.details if context else {}))
 
 
-@router.put("")
+@router.put("", dependencies=[Depends(require("admin"))])
 async def save_profile(data: Profile, db: AsyncSession = Depends(get_db)) -> Profile:
     names = sorted({name.casefold() for name in data.technologies})
     stmt = insert(Organisation).values(id=1, technologies=names)

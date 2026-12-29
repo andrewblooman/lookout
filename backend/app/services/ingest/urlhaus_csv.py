@@ -4,7 +4,7 @@ import io
 import logging
 from datetime import datetime, timezone
 
-import httpx
+from app.services.ingest.fetch import fetch, fetch_client
 from app.services.lifecycle import parse_timestamp, store_indicators
 
 from app.db.session import AsyncSessionLocal
@@ -14,9 +14,8 @@ logger = logging.getLogger(__name__)
 
 async def run_urlhaus_csv_ingest(url: str) -> dict:
     logger.info("Starting URLhaus CSV ingest from %s", url)
-    async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.get(url, headers={"User-Agent": "Lookout-ThreatIntel/1.0"})
-        resp.raise_for_status()
+    async with fetch_client(timeout=30) as client:
+        resp = await fetch(client, url, headers={"User-Agent": "Lookout-ThreatIntel/1.0"})
         text = resp.text
 
     upserted = 0

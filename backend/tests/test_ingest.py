@@ -3,6 +3,7 @@ import os
 import unittest
 import uuid
 from datetime import datetime, timedelta, timezone
+from ipaddress import ip_address
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -15,10 +16,21 @@ from app.db.session import engine
 from app.models import Actor, Campaign, EntityEvidence, IOC, Malware, Relationship
 from app.services.ingest import alienvault, context, crowdstrike, malpedia, stix_generic, urlhaus_csv
 from app.services.lifecycle import merge_sightings, parse_timestamp, store_indicators
+from app.services import net
 from app.services.relevance import matched
 
 NOW = datetime.now(timezone.utc)
 _Client = httpx.AsyncClient
+# Connector tests run against canned responses. Every host resolves to a public address.
+_dns = patch.object(net, "resolve", AsyncMock(return_value=[ip_address("93.184.216.34")]))
+
+
+def setUpModule():
+    _dns.start()
+
+
+def tearDownModule():
+    _dns.stop()
 
 
 def ago(**kwargs):
@@ -73,7 +85,7 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
             rows.extend(batch)
 
         transport = httpx.MockTransport(lambda _: httpx.Response(200, text=body))
-        with (patch.object(module.httpx, "AsyncClient", lambda **_: _Client(transport=transport)),
+        with (patch.object(httpx, "AsyncClient", lambda **_: _Client(transport=transport)),
               patch.object(module, "store_indicators", store),
               patch.object(module, "AsyncSessionLocal", return_value=AsyncMock())):
             await run()

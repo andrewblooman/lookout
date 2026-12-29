@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.graph import get_graph
 from app.api.v1.iocs import history, Review, review
+from app.core.auth import Identity
 from app.db.session import engine
 from app.models import IOC
 from app.services.geography import address, country
@@ -56,12 +57,13 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             if age == 80:
                 self.assertTrue(0 < item.effective_confidence < 80)
         for decision in ["false_positive", "allowlisted", "retired", "automatic"]:
-            await review(uid, Review(decision=decision, reason="test"), self.db)
+            await review(uid, Review(decision=decision, reason="test"), self.db, Identity("alice", "analyst", "key"))
             await store_indicators(self.db, [dict(data, source="two", last_seen=now)])
             record = await history(uid, self.db)
             self.assertEqual(record["ioc"].status, "active" if decision == "automatic" else decision)
             self.assertEqual(record["ioc"].sources, ["one", "two"])
         self.assertEqual(len(record["reviews"]), 4)
+        self.assertEqual({r.reviewer for r in record["reviews"]}, {"alice"})
 
     async def test_graph(self):
         graph = await get_graph(q="", focus=None, days=0, db=self.db)

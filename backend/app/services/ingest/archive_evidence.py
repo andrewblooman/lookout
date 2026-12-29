@@ -8,6 +8,8 @@ import uuid
 from urllib.parse import quote
 
 import httpx
+
+from app.services.ingest.fetch import fetch, fetch_client
 from sqlalchemy import select
 
 from app.db.session import AsyncSessionLocal
@@ -107,11 +109,10 @@ async def link_published_entities(db, campaign, evidence):
 
 
 async def refresh_archive():
-    async with httpx.AsyncClient(timeout=30) as client:
-        response = await client.get(
-            f"https://api.github.com/repos/{REPO}/git/trees/master?recursive=1"
+    async with fetch_client(timeout=30) as client:
+        response = await fetch(
+            client, f"https://api.github.com/repos/{REPO}/git/trees/master?recursive=1"
         )
-        response.raise_for_status()
         tree = defaultdict(list)
         for item in response.json()["tree"]:
             parts = item["path"].split("/")
@@ -165,10 +166,9 @@ async def refresh_archive():
                         return True
                     try:
                         async with semaphore:
-                            result = await client.get(
-                                f"https://raw.githubusercontent.com/{REPO}/master/{quote(f['path'])}"
+                            result = await fetch(
+                                client, f"https://raw.githubusercontent.com/{REPO}/master/{quote(f['path'])}"
                             )
-                            result.raise_for_status()
                             parsed = parse_report(result.json())
                         if parsed:
                             details.update(parsed, revision=f["sha"])

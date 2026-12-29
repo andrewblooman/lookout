@@ -3,12 +3,14 @@ from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI
+from sqlalchemy import text
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.db.session import engine
 from app.db.base import Base
 from app.db.graph_index import install as install_graph_index
+from app.db.grants import install as install_grants
 from app.api.v1.router import router as v1_router
 
 logging.basicConfig(level=logging.INFO)
@@ -21,6 +23,9 @@ async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(install_graph_index)
+        # create_all adds tables, not columns, to an existing schema.
+        await conn.execute(text("ALTER TABLE ioc_reviews ADD COLUMN IF NOT EXISTS reviewer varchar"))
+        await conn.run_sync(install_grants)
 
     # Add default feeds and start scheduler after tables exist
     from app.services.ingest.default_feeds import ensure_default_feeds

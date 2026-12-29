@@ -2,14 +2,14 @@
 import logging
 from datetime import datetime, timezone
 
-import httpx
+from app.services.ingest.fetch import fetch, fetch_client
 from app.services.lifecycle import store_indicators
 
 from app.db.session import AsyncSessionLocal
 
 logger = logging.getLogger(__name__)
 
-_API_URL = "https://api.shodan.io/shodan/host/search"
+API_URL = "https://api.shodan.io/shodan/host/search"
 
 _DEFAULT_QUERIES = [
     "tag:c2",
@@ -21,19 +21,20 @@ _DEFAULT_QUERIES = [
 async def run_shodan_ingest(url: str, token: str | None = None) -> dict:
     if not token:
         raise ValueError("Shodan requires an API key — add it in the feed settings")
-
-    api_url = url or _API_URL
+    # The key travels as a query parameter, so it only ever goes to Shodan.
+    if url != API_URL:
+        raise ValueError(f"Shodan feeds must use {API_URL}")
     logger.info("Starting Shodan ingest")
     now = datetime.now(timezone.utc)
     upserted = 0
 
-    async with httpx.AsyncClient(timeout=30) as client:
+    async with fetch_client(timeout=30) as client:
         async with AsyncSessionLocal() as db:
             batch = []
             for query in _DEFAULT_QUERIES:
                 params = {"key": token, "query": query, "minify": "true"}
                 try:
-                    resp = await client.get(api_url, params=params)
+                    resp = await fetch(client, API_URL, params=params, raise_for_status=False)
                     if resp.status_code == 403:
                         body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
                         msg = body.get("error", "403 Forbidden")

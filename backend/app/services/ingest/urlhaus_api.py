@@ -1,5 +1,5 @@
 """Authenticated abuse.ch feeds. Only retrieve indicator metadata."""
-import httpx
+from app.services.ingest.fetch import fetch, fetch_client
 from app.services.lifecycle import parse_timestamp, store_indicators
 
 from app.db.session import AsyncSessionLocal
@@ -30,10 +30,8 @@ async def _store(source, indicators):
 async def run_urlhaus_api_ingest(url: str, token: str | None = None) -> dict:
     if url not in (URLS, PAYLOADS) or not token:
         raise ValueError("URLhaus requires an official recent URLs or payloads endpoint and Auth-Key")
-    async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.get(url, headers={"Auth-Key": token})
-        resp.raise_for_status()
-        data = resp.json()
+    async with fetch_client(timeout=30) as client:
+        data = (await fetch(client, url, headers={"Auth-Key": token})).json()
     if url == URLS:
         return await _store("urlhaus_urls", (
             ("url", item["url"], 85, item["date_added"], None,
@@ -50,12 +48,10 @@ async def run_urlhaus_api_ingest(url: str, token: str | None = None) -> dict:
 async def run_threatfox_ingest(url: str, token: str | None = None) -> dict:
     if url != THREATFOX or not token:
         raise ValueError(f"ThreatFox requires {THREATFOX} and an Auth-Key")
-    async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.post(url, headers={"Auth-Key": token},
-                                 # Overlap daily polls so scheduling jitter leaves no gap.
-                                 json={"query": "get_iocs", "days": 2})
-        resp.raise_for_status()
-        data = resp.json()
+    async with fetch_client(timeout=30) as client:
+        data = (await fetch(client, url, method="POST", headers={"Auth-Key": token},
+                            # Overlap daily polls so scheduling jitter leaves no gap.
+                            json={"query": "get_iocs", "days": 2})).json()
     if data.get("query_status") == "no_result":
         return {"upserted": 0}
     if data.get("query_status") != "ok":

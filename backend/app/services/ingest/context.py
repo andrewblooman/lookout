@@ -9,6 +9,8 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
 
 import httpx
+
+from app.services.ingest.fetch import fetch, fetch_client
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
@@ -40,9 +42,8 @@ def parse_scores(content, ids):
 async def run_epss(url):
     if url != EPSS:
         raise ValueError("Expected the FIRST EPSS bulk feed")
-    async with httpx.AsyncClient(timeout=90, follow_redirects=True) as client:
-        response = await client.get(EPSS)
-        response.raise_for_status()
+    async with fetch_client(timeout=90) as client:
+        response = await fetch(client, EPSS)
     async with AsyncSessionLocal() as db:
         ids = set(await db.scalars(select(CVE.cve_id)))
         rows = await asyncio.to_thread(parse_scores, response.content, ids)
@@ -79,7 +80,7 @@ async def run_osv(url):
             .order_by(CVEContext.osv_checked.asc().nullsfirst(), CVE.kev_status.desc(),
                       CVEContext.epss.desc().nullslast(), CVE.cve_id.desc()).limit(100)
         ))
-    async with httpx.AsyncClient(timeout=20) as client:
+    async with fetch_client(timeout=20) as client:
         failed = []
         for cve in ids:
             try:
@@ -98,7 +99,7 @@ async def run_osv(url):
 async def lookup_osv(client, cve):
     if not re.fullmatch(r"CVE-\d{4}-\d{4,}", cve):
         raise ValueError("Invalid CVE identifier")
-    response = await client.get(f"{OSV}/{quote(cve)}")
+    response = await fetch(client, f"{OSV}/{quote(cve)}", raise_for_status=False)
     record = {}
     if response.status_code != 404:
         response.raise_for_status()
@@ -109,7 +110,7 @@ async def lookup_osv(client, cve):
     if found:
         aliases = [a for a in record.get("aliases", []) if re.fullmatch(r"GHSA-\w{4}-\w{4}-\w{4}", a)]
         for alias in aliases[:3]:
-            linked = await client.get(f"{OSV}/{alias}")
+            linked = await fetch(client, f"{OSV}/{alias}", raise_for_status=False)
             if linked.status_code == 404:
                 continue
             linked.raise_for_status()

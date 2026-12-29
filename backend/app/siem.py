@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import get_db
+from app.db.readonly import get_readonly_db as get_db
 from app.models import CVE, IOC
 from app.models.cve import CVEContext
 from app.schemas.ioc import IOCList

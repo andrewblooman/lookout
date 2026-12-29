@@ -1,41 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { useFeeds, useCreateFeed, useUpdateFeed, useDeleteFeed, useTriggerFeed } from "@/lib/hooks/useQuery";
+import { useFeeds, useFeedTypes, useCreateFeed, useUpdateFeed, useDeleteFeed, useTriggerFeed } from "@/lib/hooks/useQuery";
 import { Rss, Plus, Trash2, Play, Check, X, Lock, AlertCircle, CheckCircle2 } from "lucide-react";
 import { cn, relativeTime } from "@/lib/utils";
 import type { Feed } from "@/types";
-
-const FEED_TYPES = [
-  "cisa_kev", "rss",
-  "urlhaus_iocs", "urlhaus_api", "threatfox",
-  "mitre_attack", "nvd_cve", "first_epss", "osv",
-  "alienvault_otx", "abuseipdb", "shodan", "malpedia", "crowdstrike",
-  "ssl_blacklist", "disarm", "apt_campaigns",
-  "wiz_stix", "taxii", "generic_api",
-];
-const FEED_TYPE_LABEL: Record<string, string> = {
-  cisa_kev:       "CISA KEV",
-  rss:            "RSS",
-  urlhaus_iocs:   "URLhaus IOCs",
-  urlhaus_api:    "URLhaus API",
-  threatfox:      "ThreatFox",
-  mitre_attack:   "MITRE ATT&CK",
-  nvd_cve:        "NVD CVE",
-  first_epss:     "FIRST EPSS",
-  osv:            "OSV",
-  alienvault_otx: "AlienVault OTX",
-  abuseipdb:      "AbuseIPDB",
-  shodan:         "Shodan",
-  malpedia:       "Malpedia",
-  crowdstrike:    "CrowdStrike",
-  ssl_blacklist:  "SSL Blacklist",
-  disarm:         "DISARM",
-  apt_campaigns:  "APT Campaigns",
-  wiz_stix:       "Wiz STIX",
-  taxii:          "TAXII",
-  generic_api:    "Generic API",
-};
 
 interface FeedFormData {
   name: string;
@@ -58,6 +27,7 @@ const EMPTY_FORM: FeedFormData = {
 function AddFeedModal({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState<FeedFormData>(EMPTY_FORM);
   const createFeed = useCreateFeed();
+  const { data: feedTypes = [] } = useFeedTypes();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -97,7 +67,7 @@ function AddFeedModal({ onClose }: { onClose: () => void }) {
             <label htmlFor="feed-type" className="block text-xs text-slate-400 mb-1">Feed Type</label>
             <select id="feed-type" value={form.feed_type} onChange={(e) => setForm((f) => ({ ...f, feed_type: e.target.value }))}
               className="w-full bg-paper border border-line rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-cyan-500/50 transition-colors cursor-pointer">
-              {FEED_TYPES.map((t) => <option key={t} value={t}>{FEED_TYPE_LABEL[t]}</option>)}
+              {feedTypes.map((t) => <option key={t.feed_type} value={t.feed_type}>{t.label}</option>)}
             </select>
           </div>
 
@@ -144,6 +114,7 @@ function AddFeedModal({ onClose }: { onClose: () => void }) {
 }
 
 function FeedRow({ feed }: { feed: Feed }) {
+  const { data: feedTypes = [] } = useFeedTypes();
   const updateFeed = useUpdateFeed();
   const deleteFeed = useDeleteFeed();
   const triggerFeed = useTriggerFeed();
@@ -170,7 +141,7 @@ function FeedRow({ feed }: { feed: Feed }) {
       </td>
       <td className="px-4 py-4">
         <span className="text-xs px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-400 font-mono">
-          {FEED_TYPE_LABEL[feed.feed_type] ?? feed.feed_type}
+          {feedTypes.find((t) => t.feed_type === feed.feed_type)?.label ?? feed.feed_type}
         </span>
       </td>
       <td className="px-4 py-4 text-xs text-slate-500">{feed.poll_interval_hours}h</td>

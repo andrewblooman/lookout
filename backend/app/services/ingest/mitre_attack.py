@@ -4,7 +4,7 @@ import logging
 import re
 from datetime import datetime
 
-import httpx
+from app.services.ingest.fetch import fetch, fetch_client
 from sqlalchemy import select
 
 from app.db.session import AsyncSessionLocal
@@ -43,9 +43,8 @@ def _guess_country(text: str) -> str | None:
 
 async def run_mitre_attack_ingest(url: str) -> dict:
     logger.info("Starting MITRE ATT&CK ingest from %s", url)
-    async with httpx.AsyncClient(timeout=60) as client:
-        resp = await client.get(url)
-        resp.raise_for_status()
+    async with fetch_client(timeout=60) as client:
+        resp = await fetch(client, url)
         bundle = resp.json()
 
     groups = [

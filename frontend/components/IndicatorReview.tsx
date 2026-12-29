@@ -9,7 +9,7 @@ import type { IOC } from "@/types";
 
 type History = {
   ioc: IOC;
-  reviews: { id:number; decision:string; reason:string; recorded:string }[];
+  reviews: { id:number; decision:string; reason:string; recorded:string; reviewer:string|null }[];
   sources: {provider:string; first_recorded:string; last_recorded:string; confidence:number}[];
 };
 const stamp = (date:string|null) => date ? new Date(date).toLocaleString() : "Unknown";
@@ -56,7 +56,7 @@ export function IndicatorReview({id, close}:{id:string; close:()=>void}) {
         <button disabled={!reason.trim()||!decision||save.isPending} className="bg-cyan-400 rounded p-2 disabled:opacity-40">Save decision</button>
         {save.isError && <p role="alert">Decision could not be saved</p>}
       </form>
-      {data.reviews.map(r=><div key={r.id}><p className="text-xs text-slate-400">{stamp(r.recorded)} · {r.decision.replace("_"," ")}</p><p className="break-words">{r.reason}</p></div>)}
+      {data.reviews.map(r=><div key={r.id}><p className="text-xs text-slate-400">{stamp(r.recorded)} · {r.decision.replace("_"," ")}{r.reviewer ? ` · ${r.reviewer}` : ""}</p><p className="break-words">{r.reason}</p></div>)}
     </div>}
   </dialog>;
 }
