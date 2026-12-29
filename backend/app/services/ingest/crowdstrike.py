@@ -7,7 +7,7 @@ import re
 import uuid
 from collections import Counter
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.db.session import AsyncSessionLocal
 from app.models import Actor, EntityEvidence
@@ -165,6 +165,35 @@ async def import_crowdstrike(db, adversaries):
         stored.details = details
     await db.flush()
     return dict(matched=len(matched), inserted=len(adversaries) - len(matched))
+
+
+async def purge(db) -> dict:
+    """Remove what this connector stored: its evidence, its references, and actors only it created.
+
+    Fields it filled in on other providers' actor records (aliases, descriptions) carry no
+    provenance and cannot be separated. Re-importing ATT&CK and Malpedia refreshes their own fields.
+    """
+    cleaned = 0
+    for stored in await db.scalars(select(EntityEvidence).where(EntityEvidence.kind == "actor")):
+        details = dict(stored.details or {})
+        references = [r for r in details.get("references", []) if r.get("source") != SOURCE]
+        if SOURCE in details or len(references) != len(details.get("references", [])):
+            details.pop(SOURCE, None)
+            if "references" in details:
+                details["references"] = references
+            stored.details = details
+            cleaned += 1
+    from app.models import Campaign, IOC, Malware
+    removed = 0
+    for actor in await db.scalars(select(Actor).where(Actor.source == SOURCE)):
+        used = any([await db.scalar(select(model.id).where(model.actor_id == actor.id).limit(1))
+                    for model in (Campaign, IOC, Malware)])
+        if not used:
+            await db.execute(delete(EntityEvidence).where(EntityEvidence.entity_id == actor.id))
+            await db.delete(actor)
+            removed += 1
+    await db.flush()
+    return dict(evidence_cleaned=cleaned, actors_removed=removed)
 
 
 async def run_crowdstrike_ingest(url: str) -> dict:

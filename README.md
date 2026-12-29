@@ -134,23 +134,47 @@ Live feeds (enabled by default, fire once on startup then hourly) will grow CVE 
 
 ---
 
-## Ingest sources
+## Feeds and licences
 
-| Feed | Type | Requires token |
-|------|------|---------------|
-| CISA Known Exploited Vulnerabilities | `cisa_kev` | No |
-| MITRE ATT&CK Enterprise | `mitre_attack` | No |
-| Malpedia actors and malware families | `malpedia` | No |
-| CrowdStrike adversaries | `crowdstrike` | No |
-| NVD CVE (recent) | `nvd_cve` | No |
-| Wiz Cloud Threat Landscape (STIX) | `wiz_stix` | No |
-| Abuse.ch URLhaus IOCs | `urlhaus_iocs` | No |
-| URLhaus recent payloads | `urlhaus_api` | No |
-| Krebs on Security RSS | `rss` | No |
-| The Hacker News RSS | `rss` | No |
-| Bleeping Computer RSS | `rss` | No |
-| AlienVault OTX | `alienvault_otx` | Yes — add via Feeds UI |
-| Shodan | `shodan` | Yes — add via Feeds UI |
+Each feed type has a licence status in `backend/app/services/ingest/registry.py`, recorded with the
+terms that were read and the date. The status lives in code, so a change goes through review. The
+UI's enable switch is operational only.
+
+| Status | Meaning |
+|--------|---------|
+| `cleared` | The provider's terms allow internal commercial use. Enabled by default on a new install. |
+| `assumed` | Nothing forbids it, but nothing clearly allows it either. Off by default. An admin may enable it, and its indicators are tagged `licence:assumed` (lookups report `licence_assumed`). |
+| `denied` | Not allowed without a paid agreement. Never fetched, whatever the switch says. Anything stored from it is purged on startup and before every collection run. |
+
+Reviewed on 2026-12-29:
+
+| Feed | Type | Licence | Why |
+|------|------|---------|-----|
+| MISP warninglists | `misp_warninglists` | cleared | CC0 |
+| CISA KEV, NVD | `cisa_kev`, `nvd_cve` | cleared | US federal government works |
+| FIRST EPSS | `first_epss` | cleared | Free to use, attribution requested |
+| MITRE ATT&CK | `mitre_attack` | cleared | Royalty-free licence including commercial use |
+| Spamhaus DROP v4/v6 | `spamhaus_drop` | cleared | Free regardless of business type; fetched at most daily |
+| Feodo Tracker, SSLBL | `feodo_tracker`, `ssl_blacklist` | cleared | CC0, commercial use allowed (abuse.ch terms 3.4) |
+| Phishing.Database | `phishing_database` | cleared | MIT |
+| OSV | `osv` | assumed | Per-source advisory licences |
+| CIRCL OSINT, botvrij.eu | `circl_osint`, `botvrij` | assumed | Public OSINT, no licence stated |
+| ET compromised, CINS Army, blocklist.de | `et_compromised`, `cins_army`, `blocklist_de` | assumed | No licence on the lists |
+| DShield | `dshield` | assumed | Allows protecting your own network; formal licence CC BY-NC-SA |
+| Malpedia | `malpedia` | assumed | CC BY-NC-SA 3.0 with an informal allowance; get written confirmation |
+| AlienVault OTX, Wiz STIX, news RSS, APT campaign repo | | assumed | Terms not readable or not stated |
+| URLhaus, ThreatFox | `urlhaus_iocs`, `urlhaus_api`, `threatfox` | denied | Commercial use may need a paid Spamhaus subscription |
+| AbuseIPDB | `abuseipdb` | denied | Free plans exclude commercial use |
+| Shodan | `shodan` | denied | Commercial use needs a paid API subscription |
+| CrowdStrike adversaries | `crowdstrike` | denied | Site terms forbid storing content without written consent |
+
+If the organisation holds a subscription for a denied source, change its status to `cleared` in the
+registry with a note of the agreement. Feeds that publish a rate limit have a minimum interval the
+API will not go below (Spamhaus DROP: 24 hours).
+
+An indicator expires a set time after a feed last listed it (30 days for IPs, netblocks and URLs, 90
+for domains, 365 for hashes). A failed run stores nothing, so the entries of a feed that keeps failing
+age out rather than staying fresh.
 
 ---
 
@@ -453,10 +477,9 @@ file. Smaller territories may only be accessible via the country selector.
 ### Indicator lifecycle and SIEM eligibility
 
 The IOCs page retains historical records. The default lifetimes are 30 days for
-IP addresses, IP:port and URLs, 90 days for domains and 365 days for hashes.
-The clock uses last seen, first seen or creation time, in that order. Some
-connectors use import time as a sighting, including STIX feeds for indicators
-that are still listed and valid. OTX and URLhaus use provider dates. Aging starts at 75% of lifetime.
+IP addresses, IP:port, netblocks and URLs, 90 days for domains and 365 days for hashes.
+The clock starts when a successful feed run last listed the indicator, and falls back to last seen,
+first seen or creation time for records stored before listings were tracked. Aging starts at 75% of lifetime.
 Adjusted confidence falls linearly from the source score toward half the source
 score during the lifetime and becomes zero on expiry. These are heuristics.
 

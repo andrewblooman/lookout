@@ -21,6 +21,9 @@ class IOC(Base):
     confidence: Mapped[int] = mapped_column(Integer, default=50)
     first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When a feed run last listed this indicator. Expiry counts from here, so an indicator that
+    # drops off its lists, or whose feed keeps failing, ages out.
+    last_listed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("actors.id"), nullable=True)
     campaign_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("campaigns.id"), nullable=True)
     source: Mapped[str | None] = mapped_column(String, nullable=True)
