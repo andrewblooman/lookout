@@ -1,0 +1,20 @@
+{
+  "_comment": "Small excerpts of MISP warninglists (CC0) for tests. Not the full lists.",
+  "rfc1918": ["cidr", ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]],
+  "rfc5735": ["cidr", ["127.0.0.0/8", "169.254.0.0/16", "192.0.2.0/24"]],
+  "rfc6598": ["cidr", ["100.64.0.0/10"]],
+  "rfc3849": ["cidr", ["2001:db8::/32"]],
+  "rfc6761": ["string", ["localhost", "invalid", "test", "example", "example.com"]],
+  "multicast": ["cidr", ["224.0.0.0/4", "ff00::/8"]],
+  "ipv6-linklocal": ["cidr", ["fe80::/10"]],
+  "tranco10k": ["hostname", ["google.com", "microsoft.com", "github.com", "dropbox.com"]],
+  "public-dns-v4": ["cidr", ["8.8.8.8/32", "1.1.1.1/32", "9.9.9.9/32"]],
+  "public-dns-v6": ["cidr", ["2001:4860:4860::8888/128"]],
+  "amazon-aws": ["cidr", ["3.0.0.0/15", "52.95.245.0/24"]],
+  "google-gcp": ["cidr", ["34.64.0.0/10"]],
+  "microsoft-azure": ["cidr", ["20.33.0.0/16"]],
+  "oracle-oci": ["cidr", ["129.146.0.0/16"]],
+  "cloudflare": ["cidr", ["104.16.0.0/13", "1.0.0.0/24"]],
+  "akamai": ["cidr", ["23.32.0.0/11"]],
+  "fastly": ["cidr", ["151.101.0.0/16"]]
+}

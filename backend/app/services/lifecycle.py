@@ -28,8 +28,13 @@ async def present(db, rows):
     if not rows:
         return []
     sources = {ioc.id: {provider(ioc.source)} if ioc.source else set() for ioc, *_ in rows}
+    context = {ioc.id: {name: set() for name in ("threat_types", "families", "actors", "campaigns")} for ioc, *_ in rows}
     for source in await db.scalars(select(IOCSource).where(IOCSource.ioc_id.in_(list(sources)))):
         sources[source.ioc_id].add(source.provider)
+        found = context[source.ioc_id]
+        found["threat_types"].update([source.threat_type] if source.threat_type else [])
+        for name in ("families", "actors", "campaigns"):
+            found[name].update(getattr(source, name) or [])
     items = []
     for ioc, state, expires, score in rows:
         out = IOCOut.model_validate(ioc)
@@ -37,6 +42,8 @@ async def present(db, rows):
         out.status, out.expires_at = state, expires
         out.effective_confidence = int(score) if state in ("aging", "active") else 0
         out.sources = sorted(sources[ioc.id])
+        for name, values in context[ioc.id].items():
+            setattr(out, name, sorted(values))
         items.append(out)
     return items
 
@@ -66,13 +73,24 @@ def merge_sightings(rows):
 
 
 async def store_indicators(db, rows):
-    """Keep original attribution and track later providers even on conflicts."""
+    """Qualify rows, then store them. Keep original attribution and track later providers on conflicts.
+
+    Every value passes ``indicators.quality.qualify``. If the warninglists cannot be loaded this
+    raises, and the caller's transaction stores nothing.
+    """
+    from app.services.indicators import warninglists
+    from app.services.indicators.quality import CONTEXT_FIELDS, RunStats, current_stats, qualify
+
+    if not rows:
+        return 0
+    if len({r["source"] for r in rows}) > 1:
+        raise ValueError("Batch must contain one provider")
+    stats = current_stats.get() or RunStats()
+    rows = qualify(rows, await warninglists.current(db), stats)
     if not rows:
         return 0
     by_key = merge_sightings(rows)
-    if len({r["source"] for r in rows}) > 1:
-        raise ValueError("Batch must contain one provider")
-    stmt = insert(IOC).values(list(by_key.values()))
+    stmt = insert(IOC).values([{k: v for k, v in row.items() if k not in CONTEXT_FIELDS} for row in by_key.values()])
     incoming = stmt.excluded
     same = IOC.source.is_not_distinct_from(incoming.source)
     newer = func.coalesce(incoming.last_seen, incoming.first_seen, incoming.created_at) >= observed
@@ -88,9 +106,11 @@ async def store_indicators(db, rows):
     records = []
     for uid, kind, value in await db.execute(stmt):
         row = by_key[kind, value]
-        records.append(dict(ioc_id=uid, provider=provider(row["source"]), confidence=row["confidence"]))
+        records.append(dict(ioc_id=uid, provider=provider(row["source"]), confidence=row["confidence"],
+                            **{name: row[name] for name in CONTEXT_FIELDS}))
     evidence = insert(IOCSource).values(records)
     await db.execute(evidence.on_conflict_do_update(
         index_elements=["ioc_id", "provider"],
-        set_={"last_recorded": func.now(), "confidence": evidence.excluded.confidence}))
+        set_={"last_recorded": func.now(), "confidence": evidence.excluded.confidence,
+              **{name: getattr(evidence.excluded, name) for name in CONTEXT_FIELDS}}))
     return len(records)

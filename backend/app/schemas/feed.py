@@ -42,6 +42,7 @@ class FeedOut(BaseModel):
     poll_interval_hours: int
     last_ingested_at: datetime | None
     last_error: str | None
+    last_run_stats: dict | None = None
     created_at: datetime
 
 

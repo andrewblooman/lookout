@@ -111,7 +111,7 @@ async def link_published_entities(db, campaign, evidence):
 async def refresh_archive():
     async with fetch_client(timeout=30) as client:
         response = await fetch(
-            client, f"https://api.github.com/repos/{REPO}/git/trees/master?recursive=1"
+            client, f"https://api.github.com/repos/{REPO}/git/trees/master?recursive=1", expect="json"
         )
         tree = defaultdict(list)
         for item in response.json()["tree"]:
@@ -167,7 +167,8 @@ async def refresh_archive():
                     try:
                         async with semaphore:
                             result = await fetch(
-                                client, f"https://raw.githubusercontent.com/{REPO}/master/{quote(f['path'])}"
+                                client, f"https://raw.githubusercontent.com/{REPO}/master/{quote(f['path'])}",
+                                expect="json",
                             )
                             parsed = parse_report(result.json())
                         if parsed:

@@ -43,7 +43,7 @@ async def run_epss(url):
     if url != EPSS:
         raise ValueError("Expected the FIRST EPSS bulk feed")
     async with fetch_client(timeout=90) as client:
-        response = await fetch(client, EPSS)
+        response = await fetch(client, EPSS, expect="gzip")
     async with AsyncSessionLocal() as db:
         ids = set(await db.scalars(select(CVE.cve_id)))
         rows = await asyncio.to_thread(parse_scores, response.content, ids)

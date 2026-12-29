@@ -45,6 +45,19 @@ def _sighting_dates(obj, now):
     return first, now
 
 
+def _indicated(objects) -> dict[str, dict[str, list[str]]]:
+    """indicator id -> {object type: names} for what each indicator 'indicates'."""
+    names = {o["id"]: (o.get("type"), (o.get("name") or "").strip())
+             for o in objects if o.get("id") and not o.get("revoked")}
+    found: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for rel in objects:
+        if rel.get("type") == "relationship" and rel.get("relationship_type") == "indicates":
+            kind, name = names.get(rel.get("target_ref"), (None, ""))
+            if name:
+                found[rel.get("source_ref")][kind].append(name)
+    return found
+
+
 async def import_campaigns(db, objects, source):
     """Import campaigns with their published actors, malware, tools and techniques."""
     by_id = {o["id"]: o for o in objects if o.get("id") and not o.get("revoked")}
@@ -104,9 +117,10 @@ async def run_stix_generic_ingest(url: str, source_name: str = "stix", token: st
         headers["Authorization"] = f"Bearer {token}"
 
     async with fetch_client(timeout=60) as client:
-        bundle = (await fetch(client, url, headers=headers)).json()
+        bundle = (await fetch(client, url, headers=headers, expect="json")).json()
 
     objects = bundle.get("objects", [])
+    indicated = _indicated(objects)
     actors_upserted = 0
     iocs_upserted = 0
     now = datetime.now(timezone.utc)
@@ -155,15 +169,19 @@ async def run_stix_generic_ingest(url: str, source_name: str = "stix", token: st
                     continue
                 first_seen, last_seen = _sighting_dates(obj, now)
                 labels = obj.get("labels") or []
+                context = indicated.get(obj.get("id"), {})
                 for ioc_type, value in _parse_stix_pattern(pattern):
                     batch.append(dict(
                         type=normalize_ioc_type(ioc_type),
                         value=value,
                         source=source_name,
-                        confidence=75,
                         first_seen=first_seen,
                         last_seen=last_seen,
                         tags=labels[:10],
+                        threat_type=(obj.get("indicator_types") or [None])[0],
+                        families=context.get("malware", []),
+                        actors=context.get("intrusion-set", []) + context.get("threat-actor", []),
+                        campaigns=context.get("campaign", []),
                     ))
                     if len(batch) >= 500:
                         await store_indicators(db, batch)

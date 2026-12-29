@@ -19,6 +19,8 @@ from app.services.lifecycle import merge_sightings, parse_timestamp, store_indic
 from app.services import net
 from app.services.relevance import matched
 
+from support import with_warninglists
+
 NOW = datetime.now(timezone.utc)
 _Client = httpx.AsyncClient
 # Connector tests run against canned responses. Every host resolves to a public address.
@@ -83,6 +85,7 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
 
         async def store(_, batch):
             rows.extend(batch)
+            return len(batch)
 
         transport = httpx.MockTransport(lambda _: httpx.Response(200, text=body))
         with (patch.object(httpx, "AsyncClient", lambda **_: _Client(transport=transport)),
@@ -92,7 +95,7 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
         return {r["value"]: r for r in rows}
 
     async def test_otx_uses_indicator_date(self):
-        body = json.dumps({"results": [{"modified": "2026-01-01T00:00:00", "indicators": [
+        body = json.dumps({"results": [{"TLP": "white", "modified": "2026-01-01T00:00:00", "indicators": [
             {"type": "IPv4", "indicator": "1.1.1.1", "created": "2019-05-01T00:00:00"},
             {"type": "IPv4", "indicator": "8.8.8.8"}]}]})
         rows = await self.run_feed(
@@ -104,7 +107,7 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
         body = ('"1","2020-01-01 00:00:00","http://a.invalid","offline","2020-02-01 00:00:00","t","x","l","r"\n'
                 '"2","2020-01-01 00:00:00","http://b.invalid","offline","","t","x","l","r"\n'
                 '"3","2020-01-01 00:00:00","http://c.invalid","online","","t","x","l","r"\n')
-        rows = await self.run_feed(urlhaus_csv, lambda: urlhaus_csv.run_urlhaus_csv_ingest("https://x.invalid"), body)
+        rows = await self.run_feed(urlhaus_csv, lambda: urlhaus_csv.run_urlhaus_csv_ingest(urlhaus_csv.EXPORT, token="k"), body)
         self.assertEqual(rows["http://a.invalid"]["last_seen"].month, 2)
         self.assertEqual(rows["http://b.invalid"]["last_seen"].month, 1)
         self.assertGreaterEqual(rows["http://c.invalid"]["last_seen"], NOW)
@@ -166,6 +169,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.conn = await engine.connect()
         self.transaction = await self.conn.begin()
         self.db = AsyncSession(bind=self.conn, join_transaction_mode="create_savepoint", expire_on_commit=False)
+        with_warninglists(self)
 
     async def asyncTearDown(self):
         await self.db.close()
@@ -174,7 +178,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         await engine.dispose()
 
     async def test_older_provider_keeps_recent_observation(self):
-        row = dict(type="domain", value=f"{uuid.uuid4()}.invalid", source="one", confidence=80)
+        row = dict(type="domain", value=f"{uuid.uuid4()}.lookout-test.net", source="one", confidence=80)
         await store_indicators(self.db, [dict(row, first_seen=ago(days=1))])
         await store_indicators(self.db, [dict(row, source="two", first_seen=ago(days=900))])
         ioc = await self.db.scalar(select(IOC).where(IOC.value == row["value"]))
