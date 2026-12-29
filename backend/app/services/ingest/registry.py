@@ -25,6 +25,8 @@ class FeedType:
     urls: tuple[str, ...] = ()
     hosts: tuple[str, ...] = ()
     token: str | None = None  # None, "optional" or "required"
+    # What the feed supplies, for store health: "indicators", "vulnerabilities" or "context".
+    produces: str = "context"
 
 
 async def _warninglists(feed, token):
@@ -118,22 +120,22 @@ OTX_HOST = "otx.alienvault.com"
 WIZ_HOST = "www.wiz.io"
 
 FEED_TYPES: dict[str, FeedType] = {
-    "misp_warninglists": FeedType("MISP warninglists", _warninglists, urls=(WARNINGLISTS,)),
-    "cisa_kev": FeedType("CISA KEV", _cisa),
-    "first_epss": FeedType("FIRST EPSS", _epss, urls=(EPSS,)),
-    "osv": FeedType("OSV", _osv, urls=(OSV,)),
+    "misp_warninglists": FeedType("MISP warninglists", _warninglists, urls=(WARNINGLISTS,), produces="indicators"),
+    "cisa_kev": FeedType("CISA KEV", _cisa, produces="vulnerabilities"),
+    "first_epss": FeedType("FIRST EPSS", _epss, urls=(EPSS,), produces="vulnerabilities"),
+    "osv": FeedType("OSV", _osv, urls=(OSV,), produces="vulnerabilities"),
     "rss": FeedType("RSS", _rss),
-    "urlhaus_iocs": FeedType("URLhaus IOCs", _urlhaus_csv, urls=(URLHAUS_EXPORT,), token="required"),
-    "threatfox": FeedType("ThreatFox", _threatfox, urls=(THREATFOX,), token="required"),
-    "urlhaus_api": FeedType("URLhaus API", _urlhaus_api, urls=(URLHAUS_URLS, URLHAUS_PAYLOADS), token="required"),
+    "urlhaus_iocs": FeedType("URLhaus IOCs", _urlhaus_csv, urls=(URLHAUS_EXPORT,), token="required", produces="indicators"),
+    "threatfox": FeedType("ThreatFox", _threatfox, urls=(THREATFOX,), token="required", produces="indicators"),
+    "urlhaus_api": FeedType("URLhaus API", _urlhaus_api, urls=(URLHAUS_URLS, URLHAUS_PAYLOADS), token="required", produces="indicators"),
     "mitre_attack": FeedType("MITRE ATT&CK", _mitre),
-    "nvd_cve": FeedType("NVD CVE", _nvd, urls=(NVD,), token="optional"),
-    "abuseipdb": FeedType("AbuseIPDB", _abuseipdb, urls=(ABUSEIPDB,), token="required"),
-    "alienvault_otx": FeedType("AlienVault OTX", _otx, hosts=(OTX_HOST,), token="required"),
-    "shodan": FeedType("Shodan", _shodan, urls=(SHODAN,), token="required"),
+    "nvd_cve": FeedType("NVD CVE", _nvd, urls=(NVD,), token="optional", produces="vulnerabilities"),
+    "abuseipdb": FeedType("AbuseIPDB", _abuseipdb, urls=(ABUSEIPDB,), token="required", produces="indicators"),
+    "alienvault_otx": FeedType("AlienVault OTX", _otx, hosts=(OTX_HOST,), token="required", produces="indicators"),
+    "shodan": FeedType("Shodan", _shodan, urls=(SHODAN,), token="required", produces="indicators"),
     "malpedia": FeedType("Malpedia", _malpedia, hosts=(MALPEDIA_HOST,), token="optional"),
     "crowdstrike": FeedType("CrowdStrike", _crowdstrike, hosts=("www.crowdstrike.com",)),
-    "wiz_stix": FeedType("Wiz STIX", _wiz, hosts=(WIZ_HOST,), token="optional"),
+    "wiz_stix": FeedType("Wiz STIX", _wiz, hosts=(WIZ_HOST,), token="optional", produces="indicators"),
     "apt_campaigns": FeedType("APT Campaigns", _apt_campaigns, hosts=("github.com", "api.github.com"),
                               token="optional"),
 }
