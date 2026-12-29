@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ExternalLink, Newspaper, Search, Users } from "lucide-react";
 import { useActors, useTopActors } from "@/lib/hooks/useQuery";
 import { cleanProfile } from "@/lib/profileText";
-import { cn, relativeTime } from "@/lib/utils";
+import { cn, relativeTime, safeHref } from "@/lib/utils";
 import type { Actor, TopActor } from "@/types";
 
 const PAGE = 60;
@@ -40,7 +40,7 @@ function NewsCard({ actor }: { actor: TopActor }) {
         </span>
       </div>
       <a
-        href={/^https?:\/\//i.test(article.url) ? article.url : undefined}
+        href={safeHref(article.url)}
         target="_blank"
         rel="noreferrer"
         className="group text-sm leading-snug text-slate-300 hover:text-cyan-400"

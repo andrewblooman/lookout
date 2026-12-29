@@ -1,5 +1,4 @@
 """Finds local actors named in stored news. A mention is a lead, never attribution."""
-import html
 import re
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -7,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.models import Actor, Malware, NewsArticle
+from app.services.text import plain_text
 
 _WORDS = re.compile(r"[^\W_]+")
 _LONGEST = 5
@@ -41,7 +41,7 @@ def name_index(actors, malware=()):
 
 
 def find_actors(text, index):
-    words = _WORDS.findall(html.unescape(re.sub(r"<[^>]+>", " ", text)))
+    words = _WORDS.findall(plain_text(text))
     found, start = set(), 0
     while start < len(words):
         for size in range(min(_LONGEST, len(words) - start), 0, -1):

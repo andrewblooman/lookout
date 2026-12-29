@@ -178,6 +178,22 @@ age out rather than staying fresh.
 
 ---
 
+### News and untrusted text
+
+Feed content is untrusted. RSS documents with a DOCTYPE or entity declarations are refused before
+parsing. Titles and summaries are stored as plain text. An article keeps its link only if the link
+is https on the publisher's own site; feeds served from elsewhere are mapped in
+`news_rss.PUBLISHER_DOMAINS`. Actor names in news are matched against the actor records by
+`services/news_actors.py`.
+
+In the UI, article links go through `safeHref` (https only), and indicator values are shown defanged
+(`hxxps://evil[.]example`) and never as links. A copy button puts the real value on the clipboard.
+The frontend sends a Content-Security-Policy that allows scripts only from its own origin, `fetch`
+only to itself and the API, no plugins and no framing. Inline scripts are allowed because Next.js
+needs them for static pages.
+
+---
+
 ## Development
 
 ### Without Docker (Windows or Linux)

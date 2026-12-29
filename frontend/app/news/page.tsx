@@ -4,7 +4,7 @@ import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useNews } from "@/lib/hooks/useQuery";
 import { Newspaper, Search, ExternalLink } from "lucide-react";
-import { cn, relativeTime, truncate } from "@/lib/utils";
+import { cn, relativeTime, truncate, safeHref } from "@/lib/utils";
 
 export default function NewsPage() {
   return <Suspense><Results /></Suspense>;
@@ -57,7 +57,7 @@ function Results() {
           <article key={article.id} className="cyber-card p-4 hover:border-cyan-500/20 transition-all duration-150">
             <div className="flex items-start gap-3 justify-between mb-2">
               <a
-                href={article.url}
+                href={safeHref(article.url)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-sm font-semibold text-slate-100 hover:text-cyan-300 transition-colors cursor-pointer leading-snug flex-1"
@@ -65,7 +65,7 @@ function Results() {
                 {article.title}
               </a>
               <a
-                href={article.url}
+                href={safeHref(article.url)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="p-1 hover:bg-white/10 rounded cursor-pointer transition-colors shrink-0"

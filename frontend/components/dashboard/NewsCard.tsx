@@ -2,7 +2,7 @@
 
 import { useNews } from "@/lib/hooks/useQuery";
 import { Newspaper, ExternalLink } from "lucide-react";
-import { relativeTime, truncate } from "@/lib/utils";
+import { relativeTime, truncate, safeHref } from "@/lib/utils";
 
 export function NewsCard() {
   const { data, isLoading } = useNews({ limit: 8 });
@@ -33,7 +33,7 @@ export function NewsCard() {
         {(data?.items ?? []).map((article) => (
           <a
             key={article.id}
-            href={article.url}
+            href={safeHref(article.url)}
             target="_blank"
             rel="noopener noreferrer"
             className="flex flex-col gap-1.5 px-5 py-3.5 hover:bg-white/[0.03] transition-colors duration-150 cursor-pointer group"
