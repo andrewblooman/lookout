@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, Settings2, Bug, Newspaper, Rss, Radar } from "lucide-react";
 import { api } from "@/lib/api";
 import { useCVEs, useNews, useFeeds, useDashboardSummary } from "@/lib/hooks/useQuery";
-import { relativeTime } from "@/lib/utils";
+import { relativeTime, safeHref } from "@/lib/utils";
 import type { Profile } from "@/types";
 
 type Activity = {days: {date:string; total:number; matched:number}[]; topics: Record<string, number>};
@@ -44,7 +44,7 @@ export function Briefing() {
       <section className="panel min-w-0 order-first xl:order-none">
         <div className="row mb-3"><h2>Intelligence brief</h2><Link className="accent" href="/news?profile=1">All matches ↗</Link></div>
         {news.isError ? "Could not load articles" : !news.data ? "Loading articles…" : !news.data.total ? "No matching articles" : null}
-        {news.data?.items.map(a => <a className="entry block" key={a.id} href={a.url} target="_blank" rel="noreferrer">
+        {news.data?.items.map(a => <a className="entry block" key={a.id} href={safeHref(a.url)} target="_blank" rel="noreferrer">
           <div className="row muted"><span>{a.source_name}</span>{relativeTime(a.published_at)}</div>
           <h3 className="text-sm font-medium my-1 line-clamp-2">{a.title}</h3>
           <p className="accent text-xs truncate">{[...a.matches,...a.topics].join(" · ")}</p>
