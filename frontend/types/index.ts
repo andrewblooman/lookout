@@ -108,6 +108,11 @@ export interface FeedType {
   token: "optional" | "required" | null;
   urls: string[];
   hosts: string[];
+  licence: "cleared" | "assumed" | "denied";
+  licence_note: string;
+  licence_terms: string;
+  licence_checked: string;
+  min_interval_hours: number;
 }
 
 export interface Feed {
@@ -120,6 +125,7 @@ export interface Feed {
   poll_interval_hours: number;
   last_ingested_at: string | null;
   last_error: string | null;
+  licence: "cleared" | "assumed" | "denied";
   last_run_stats: { received: number; accepted: number; shared_infra: number; dropped: Record<string, number> } | null;
   created_at: string;
 }

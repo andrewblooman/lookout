@@ -8,7 +8,7 @@ from app.core.auth import require
 from app.db.session import get_db
 from app.models import Feed
 from app.schemas.feed import FeedCreate, FeedUpdate, FeedOut, FeedList, FeedTypeOut
-from app.services.ingest.registry import FEED_TYPES, check_pinned
+from app.services.ingest.registry import FEED_TYPES, check_pinned, licence_of
 from app.services.net import UnsafeURL, check_url
 from app.services.token import TokenKeyMissing, encrypt_token
 
@@ -16,7 +16,16 @@ router = APIRouter(prefix="/feeds", tags=["feeds"])
 admin = [Depends(require("admin"))]
 
 
-async def _validate(feed_type: str, url: str, has_token: bool) -> None:
+async def _validate(feed_type: str, url: str, has_token: bool, interval: int | None = None,
+                    enabling: bool = True) -> None:
+    kind = FEED_TYPES.get(feed_type)
+    if kind is None:
+        raise HTTPException(status_code=422, detail=f"No connector exists for feed type {feed_type}; delete the feed")
+    if enabling and kind.licence.status == "denied":
+        raise HTTPException(status_code=422, detail=f"The licence registry denies {kind.label}: {kind.licence.note}")
+    if interval is not None and interval < kind.min_interval_hours:
+        raise HTTPException(status_code=422,
+                            detail=f"{kind.label} may be fetched at most every {kind.min_interval_hours} hours")
     try:
         check_pinned(feed_type, url, has_token=has_token)
         await check_url(url)
@@ -43,6 +52,7 @@ def _to_feed_out(feed: Feed) -> FeedOut:
         last_ingested_at=feed.last_ingested_at,
         last_error=feed.last_error,
         last_run_stats=feed.last_run_stats,
+        licence=licence_of(feed.feed_type),
         created_at=feed.created_at,
     )
 
@@ -57,7 +67,9 @@ async def list_feeds(db: AsyncSession = Depends(get_db)):
 
 @router.get("/types", response_model=list[FeedTypeOut])
 async def feed_types():
-    return [FeedTypeOut(feed_type=name, label=kind.label, token=kind.token, urls=list(kind.urls), hosts=list(kind.hosts))
+    return [FeedTypeOut(feed_type=name, label=kind.label, token=kind.token, urls=list(kind.urls), hosts=list(kind.hosts),
+                        licence=kind.licence.status, licence_note=kind.licence.note, licence_terms=kind.licence.terms,
+                        licence_checked=kind.licence.checked, min_interval_hours=kind.min_interval_hours)
             for name, kind in FEED_TYPES.items()]
 
 
@@ -72,7 +84,7 @@ async def get_feed(feed_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 
 @router.post("", response_model=FeedOut, status_code=201, dependencies=admin)
 async def create_feed(data: FeedCreate, db: AsyncSession = Depends(get_db)):
-    await _validate(data.feed_type, data.url, bool(data.api_token))
+    await _validate(data.feed_type, data.url, bool(data.api_token), data.poll_interval_hours)
     existing = await db.scalar(
         select(Feed).where(Feed.feed_type == data.feed_type, Feed.url == data.url)
     )
@@ -120,7 +132,8 @@ async def update_feed(feed_id: uuid.UUID, data: FeedUpdate, db: AsyncSession = D
     host_changed = httpx.URL(url).host != httpx.URL(feed.url).host
     # A stored token stays with the host it was entered for.
     keeps_token = bool(data.api_token) or (data.api_token is None and feed.api_token_encrypted and not host_changed)
-    await _validate(feed.feed_type, url, bool(keeps_token))
+    # A denied feed can still be renamed or switched off. It cannot be switched on.
+    await _validate(feed.feed_type, url, bool(keeps_token), data.poll_interval_hours, enabling=data.enabled is True)
 
     if data.name is not None:
         feed.name = data.name
