@@ -40,3 +40,27 @@ export function relativeTime(date: string | Date | null | undefined): string {
 export function truncate(str: string, n: number): string {
   return str.length > n ? str.slice(0, n - 1) + "…" : str;
 }
+
+/** A link target only if it is an absolute https URL. Anything else (javascript:, data:, http:, urn:) is dropped. */
+export function safeHref(url: string | null | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password ? parsed.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Indicator values shown so they cannot be clicked or auto-linked: hxxp://evil[.]example */
+export function defang(value: string): string {
+  return value
+    .replace(/^http(s?):\/\//i, (_, s: string) => `hxxp${s}://`)
+    .replace(/^ftp:\/\//i, "fxp://")
+    .replace(/(?<!\[)\.(?!\])/g, "[.]"); // leaves an already defanged "[.]" alone
+}
+
+/** Undo defang() for copying into a tool that needs the real value. */
+export function refang(value: string): string {
+  return value.replace(/\[\.\]/g, ".").replace(/^hxxp/i, "http").replace(/^fxp/i, "ftp");
+}

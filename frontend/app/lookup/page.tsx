@@ -6,6 +6,7 @@ import { Search, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn, relativeTime } from "@/lib/utils";
 import type { LookupResponse } from "@/types";
+import { IndicatorValue } from "@/components/IndicatorValue";
 
 const STORE_STYLE: Record<string, string> = {
   ok: "border-green-500/30 bg-green-500/5 text-green-400",
@@ -92,7 +93,7 @@ export default function LookupPage() {
                 {data.results.map((r) => (
                   <tr key={r.input} className="border-b border-line align-top">
                     <td className="px-4 py-3">
-                      <p className="font-mono text-xs text-slate-200 break-all">{r.value ?? r.input}</p>
+                      <IndicatorValue value={r.value ?? r.input} className="text-xs text-slate-200" />
                       <p className="text-xs text-slate-500">{r.type ?? "unrecognised"}</p>
                     </td>
                     <td className="px-4 py-3 text-xs">
@@ -113,7 +114,7 @@ export default function LookupPage() {
                     <td className="px-4 py-3 text-xs text-slate-400">
                       {(r.matches ?? []).slice(0, 5).map((m) => (
                         <p key={m.id} className="font-mono break-all">
-                          {m.value} <span className="text-slate-600">({m.match.replaceAll("_", " ")}, {m.status})</span>
+                          <IndicatorValue value={m.value} copy={false} /> <span className="text-slate-600">({m.match.replaceAll("_", " ")}, {m.status})</span>
                         </p>
                       ))}
                     </td>

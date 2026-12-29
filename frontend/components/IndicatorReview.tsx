@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { api } from "@/lib/api";
 import type { IOC } from "@/types";
+import { IndicatorValue } from "@/components/IndicatorValue";
 
 type History = {
   ioc: IOC;
@@ -36,7 +37,7 @@ export function IndicatorReview({id, close}:{id:string; close:()=>void}) {
     <h2 className="text-lg font-semibold">Indicator history</h2>
     {isError && <p>History unavailable</p>}
     {i && data && <div className="space-y-4 text-sm mt-3">
-      <p className="break-all font-mono text-cyan-400">{i.value}</p>
+      <p className="text-cyan-400"><IndicatorValue value={i.value} /></p>
       <div className="grid grid-cols-2 gap-2 text-xs text-slate-400">
         <span>Status · {i.status.replace("_"," ")}</span><span>Confidence · {i.effective_confidence} / {i.confidence} original</span>
         <span>First seen · {stamp(i.first_seen)}</span><span>Last seen · {stamp(i.last_seen)}</span>

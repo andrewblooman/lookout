@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useIOCs, useIOCSummary } from "@/lib/hooks/useQuery";
 import { Shield, Search } from "lucide-react";
 import { cn, relativeTime } from "@/lib/utils";
+import { IndicatorValue } from "@/components/IndicatorValue";
 
 const TYPE_STYLE: Record<string, string> = {
   ip: "bg-blue-500/10 text-blue-400 border-blue-500/20",
@@ -177,7 +178,7 @@ export default function IOCsPage() {
                   </span>
                 </td>
                 <td className="px-4 py-3 max-w-xs">
-                  <span className="font-mono text-xs text-slate-200 break-all">{ioc.value}</span>
+                  <IndicatorValue value={ioc.value} className="text-xs text-slate-200" />
                 </td>
                 <td className="px-4 py-3">
                   <button className="text-cyan-400 text-xs rounded-md border border-line px-2 py-1 whitespace-nowrap" onClick={()=>setReview(ioc.id)}>{ioc.status.replace("_"," ")} ↗</button>
