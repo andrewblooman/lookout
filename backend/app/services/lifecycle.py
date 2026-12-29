@@ -90,7 +90,9 @@ async def store_indicators(db, rows):
     if not rows:
         return 0
     by_key = merge_sightings(rows)
-    stmt = insert(IOC).values([{k: v for k, v in row.items() if k not in CONTEXT_FIELDS} for row in by_key.values()])
+    stmt = insert(IOC).values([{**{k: v for k, v in row.items() if k not in CONTEXT_FIELDS},
+                                "network": row["value"] if row["type"] == "cidr" else None}
+                               for row in by_key.values()])
     incoming = stmt.excluded
     same = IOC.source.is_not_distinct_from(incoming.source)
     newer = func.coalesce(incoming.last_seen, incoming.first_seen, incoming.created_at) >= observed

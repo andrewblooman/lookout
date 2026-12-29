@@ -15,3 +15,4 @@ maxminddb==3.3.0
 pycountry==26.2.16
 truststore==0.10.5
 tldextract==5.4.0
+mcp==2.4.1
