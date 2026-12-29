@@ -41,7 +41,7 @@ async def run_apt_campaigns_ingest(url: str, token: str | None = None) -> dict:
     headers = {"Authorization": f"Bearer {token}"} if token else {}
 
     async with fetch_client(timeout=30) as client:
-        root_items = (await fetch(client, api_base, headers=headers)).json()
+        root_items = (await fetch(client, api_base, headers=headers, expect="json")).json()
 
         year_dirs = sorted(
             [

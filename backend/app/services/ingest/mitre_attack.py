@@ -44,7 +44,7 @@ def _guess_country(text: str) -> str | None:
 async def run_mitre_attack_ingest(url: str) -> dict:
     logger.info("Starting MITRE ATT&CK ingest from %s", url)
     async with fetch_client(timeout=60) as client:
-        resp = await fetch(client, url)
+        resp = await fetch(client, url, expect="json")
         bundle = resp.json()
 
     groups = [

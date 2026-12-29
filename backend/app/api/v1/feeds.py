@@ -42,6 +42,7 @@ def _to_feed_out(feed: Feed) -> FeedOut:
         poll_interval_hours=feed.poll_interval_hours,
         last_ingested_at=feed.last_ingested_at,
         last_error=feed.last_error,
+        last_run_stats=feed.last_run_stats,
         created_at=feed.created_at,
     )
 

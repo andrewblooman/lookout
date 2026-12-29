@@ -11,6 +11,7 @@ from app.db.session import engine
 from app.db.base import Base
 from app.db.graph_index import install as install_graph_index
 from app.db.grants import install as install_grants
+from app.db.search_index import install as install_search_index
 from app.api.v1.router import router as v1_router
 
 logging.basicConfig(level=logging.INFO)
@@ -24,7 +25,16 @@ async def lifespan(app: FastAPI):
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(install_graph_index)
         # create_all adds tables, not columns, to an existing schema.
-        await conn.execute(text("ALTER TABLE ioc_reviews ADD COLUMN IF NOT EXISTS reviewer varchar"))
+        for statement in (
+            "ALTER TABLE ioc_reviews ADD COLUMN IF NOT EXISTS reviewer varchar",
+            "ALTER TABLE ioc_sources ADD COLUMN IF NOT EXISTS threat_type varchar",
+            "ALTER TABLE ioc_sources ADD COLUMN IF NOT EXISTS families varchar[] NOT NULL DEFAULT '{}'",
+            "ALTER TABLE ioc_sources ADD COLUMN IF NOT EXISTS actors varchar[] NOT NULL DEFAULT '{}'",
+            "ALTER TABLE ioc_sources ADD COLUMN IF NOT EXISTS campaigns varchar[] NOT NULL DEFAULT '{}'",
+            "ALTER TABLE feeds ADD COLUMN IF NOT EXISTS last_run_stats jsonb",
+        ):
+            await conn.execute(text(statement))
+        await conn.run_sync(install_search_index)
         await conn.run_sync(install_grants)
 
     # Add default feeds and start scheduler after tables exist

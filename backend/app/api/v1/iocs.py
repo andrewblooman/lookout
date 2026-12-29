@@ -34,7 +34,7 @@ async def list_iocs(
     state: Literal["active", "aging", "expired", "retired", "allowlisted", "false_positive"] | None = None,
     corroborated: bool = False,
     min_confidence: int = Query(0, ge=0, le=100),
-    q: str | None = None,
+    q: str | None = Query(None, min_length=3, max_length=500),
     actor_id: uuid.UUID | None = None,
     campaign_id: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_db),
@@ -51,7 +51,9 @@ async def list_iocs(
     if min_confidence > 0:
         query = query.where(confidence >= min_confidence, status.in_(["active", "aging"]))
     if q:
-        query = query.where(IOC.value.ilike(f"%{q}%"))
+        # Served by the trigram index ix_iocs_value_trgm. Wildcards in the search are literal.
+        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        query = query.where(IOC.value.ilike(f"%{escaped}%", escape="\\"))
     if actor_id:
         query = query.where(IOC.actor_id == actor_id)
     if campaign_id:

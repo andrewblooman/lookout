@@ -43,6 +43,10 @@ export interface Campaign {
 
 export interface IOC {
   sources: string[];
+  threat_types: string[];
+  families: string[];
+  actors: string[];
+  campaigns: string[];
   status: string;
   expires_at: string;
   effective_confidence: number;
@@ -116,6 +120,7 @@ export interface Feed {
   poll_interval_hours: number;
   last_ingested_at: string | null;
   last_error: string | null;
+  last_run_stats: { received: number; accepted: number; shared_infra: number; dropped: Record<string, number> } | null;
   created_at: string;
 }
 

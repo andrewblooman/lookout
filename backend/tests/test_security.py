@@ -193,3 +193,18 @@ class KeyStoreTests(unittest.IsolatedAsyncioTestCase):
         row.revoked_at = datetime.now(timezone.utc)
         await self.db.flush()
         self.assertIsNone(await auth._identify(request(key), self.db))
+
+
+class RedactionTests(unittest.TestCase):
+    def test_keys_are_removed_from_errors(self):
+        from types import SimpleNamespace
+        from app.core import scheduler
+        from app.services.ingest import urlhaus_csv
+        key = "a/b+c d"
+        shodan = httpx.URL(shodan_feed.API_URL, params={"key": key, "query": "tag:c2"})
+        message = f"Client error '401' for url '{urlhaus_csv.export_url(key)}' and {shodan}"
+        with patch.object(scheduler, "decrypt_feed_token", return_value=key):
+            cleaned = scheduler.redact(message, SimpleNamespace(api_token_encrypted="x"))
+        self.assertEqual(cleaned.count("[redacted]"), 2, cleaned)
+        self.assertNotIn("a%2F", cleaned)
+        self.assertNotIn("b+c", cleaned)

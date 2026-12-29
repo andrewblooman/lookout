@@ -74,7 +74,7 @@ def _references(urls):
 
 
 async def _get(client, url, headers=None):
-    data = (await fetch(client, url, headers=headers)).json()
+    data = (await fetch(client, url, headers=headers, expect="json")).json()
     if not isinstance(data, dict) or not data:
         raise ValueError(f"Malpedia returned no records from {url}")
     return data
