@@ -3,15 +3,11 @@ from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI
-from sqlalchemy import text
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.db.session import engine
-from app.db.base import Base
-from app.db.graph_index import install as install_graph_index
-from app.db.grants import install as install_grants
-from app.db.search_index import install as install_search_index
+from app.db.migrate import ensure_schema
 from app.api.v1.router import router as v1_router
 
 logging.basicConfig(level=logging.INFO)
@@ -20,30 +16,20 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Create all tables on startup (Alembic handles migrations in prod)
+    # Migrations are the only way the schema changes.
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        await conn.run_sync(install_graph_index)
-        # create_all adds tables, not columns, to an existing schema.
-        for statement in (
-            "ALTER TABLE ioc_reviews ADD COLUMN IF NOT EXISTS reviewer varchar",
-            "ALTER TABLE ioc_sources ADD COLUMN IF NOT EXISTS threat_type varchar",
-            "ALTER TABLE ioc_sources ADD COLUMN IF NOT EXISTS families varchar[] NOT NULL DEFAULT '{}'",
-            "ALTER TABLE ioc_sources ADD COLUMN IF NOT EXISTS actors varchar[] NOT NULL DEFAULT '{}'",
-            "ALTER TABLE ioc_sources ADD COLUMN IF NOT EXISTS campaigns varchar[] NOT NULL DEFAULT '{}'",
-            "ALTER TABLE feeds ADD COLUMN IF NOT EXISTS last_run_stats jsonb",
-        ):
-            await conn.execute(text(statement))
-        await conn.run_sync(install_search_index)
-        await conn.run_sync(install_grants)
+        await conn.run_sync(ensure_schema)
 
     # Add default feeds and start scheduler after tables exist
     from app.services.ingest.default_feeds import ensure_default_feeds
     from app.core.scheduler import start_scheduler, run_all_feeds
 
     await ensure_default_feeds()
-    start_scheduler()
-    asyncio.create_task(run_all_feeds())
+    if settings.run_scheduler:
+        start_scheduler()
+        asyncio.create_task(run_all_feeds())
+    else:
+        logger.info("RUN_SCHEDULER is off: feeds are collected by `python -m app.ingest`")
     logger.info("Lookout backend started")
     yield
     from app.core.scheduler import shutdown_scheduler

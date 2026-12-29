@@ -1,5 +1,7 @@
 FROM node:26-alpine AS deps
 WORKDIR /app
+# Set NPM_CONFIG_REGISTRY as a build arg to use an internal mirror.
+ARG NPM_CONFIG_REGISTRY
 COPY package.json package-lock.json ./
 RUN npm ci --legacy-peer-deps
 

@@ -1,6 +1,6 @@
 # Lookout
 
-![Python](https://img.shields.io/badge/Python-3.15-3776ab?logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.13%2B-3776ab?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.169-009688?logo=fastapi&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-19-4169e1?logo=postgresql&logoColor=white)
@@ -29,9 +29,9 @@ A threat intelligence platform that collects, correlates, and presents cyber thr
 
 | Layer     | Technology                                      |
 |-----------|-------------------------------------------------|
-| Backend   | FastAPI + Python 3.15, SQLAlchemy 2 (async)     |
+| Backend   | FastAPI + Python 3.13 or later (CI tests 3.13 and 3.15), SQLAlchemy 2 (async) |
 | Database  | PostgreSQL 19                                   |
-| Cache     | Redis 8.12                                         |
+| Cache     | Redis 8.12 (optional: without `REDIS_URL` the API caches in memory) |
 | Scheduler | APScheduler (background, hourly ingest)         |
 | Frontend  | Next.js 16 App Router, TanStack Query, Tailwind |
 | Container | Docker Compose (prod + dev override)            |
@@ -156,23 +156,65 @@ Live feeds (enabled by default, fire once on startup then hourly) will grow CVE 
 
 ## Development
 
+### Without Docker (Windows or Linux)
+
+You need Python 3.13 or later, Node 24 or later, and PostgreSQL 16 or later. Redis is optional.
+
+1. Create a database and its owner in your local PostgreSQL:
+   ```sql
+   CREATE ROLE lookout LOGIN PASSWORD '<password>';
+   CREATE DATABASE lookout OWNER lookout;
+   ```
+   `pg_trgm` and `uuid-ossp` are trusted extensions, so the owner can create them. The first start
+   does this.
+2. Create `backend/.env`:
+   ```ini
+   DATABASE_URL=postgresql+asyncpg://lookout:<password>@localhost:5432/lookout
+   FEED_SECRET_KEY=<python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())">
+   CORS_ORIGINS=http://127.0.0.1:3000,http://localhost:3000
+   ```
+3. Install, start, and issue yourself a key:
+
+   | Windows (PowerShell)               | Linux / macOS                 |
+   |------------------------------------|-------------------------------|
+   | `scripts\dev.ps1 setup`            | `scripts/dev.sh setup`        |
+   | `scripts\dev.ps1 backend`          | `scripts/dev.sh backend`      |
+   | `scripts\dev.ps1 frontend`         | `scripts/dev.sh frontend`     |
+   | `scripts\dev.ps1 key $env:USERNAME` | `scripts/dev.sh key "$USER"` |
+
+pip and npm read `PIP_INDEX_URL` and `NPM_CONFIG_REGISTRY` from the environment, so an internal
+mirror works without changes. Docker builds take the same names as build args
+(`docker compose build --build-arg PIP_INDEX_URL=...`). Outbound feed requests use `HTTPS_PROXY`
+and the operating system's certificate store, so a TLS-inspecting proxy's CA is trusted wherever
+Windows already trusts it.
+
+### Schema migrations
+
+The schema changes only through Alembic migrations (`backend/alembic/versions`). The API and
+the ingest CLI run `alembic upgrade head` on start, under a lock. A database built by an older
+version (tables but no Alembic version) is brought up to date once, checked against the models,
+and stamped. If it still differs, startup stops with the differences rather than guessing. To add
+a migration: `alembic revision --autogenerate -m "..."`, then review it.
+
+### Collecting separately from serving
+
+`python -m app.ingest` runs every due feed once and exits non-zero if any failed. Options:
+`--feed NAME` (repeatable, runs even if disabled), `--force`, `--list`. To collect on a host with
+internet access and serve from one without it, point both at the same database, set
+`RUN_SCHEDULER=false` on the API, and run the CLI from cron or Task Scheduler. A Postgres advisory
+lock stops two processes running the same feed at once.
+
+### Tests
+
 ```bash
-# Backend syntax check
-cd backend && python3.15 -m py_compile app/**/*.py
-
-# Backend with auto-reload (outside Docker)
-cd backend && python3.15 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt && uvicorn app.main:app --reload
-
-# Frontend lint
-cd frontend && npm run lint
-
-# Manually trigger all feeds
-curl -X POST http://localhost:8000/api/v1/ingest/trigger
-
-# Trigger a single feed
-curl -X POST http://localhost:8000/api/v1/feeds/<uuid>/trigger
+cd backend
+python tests/run.py                                   # no database needed; database tests skip
+LOOKOUT_DB_TESTS=1 DATABASE_URL=... python tests/run.py   # everything, on an empty or existing database
 ```
+
+CI (`.github/workflows/ci.yml`) runs the full suite on Python 3.13 and 3.15 against PostgreSQL and
+Redis with `LOOKOUT_CI=1`, so a skipped test fails the build. It also runs `alembic check`, applies
+the SIEM role script, and type-checks and builds the frontend.
 
 ---
 
@@ -187,7 +229,7 @@ lookout/
 │       ├── schemas/         # Pydantic v2 request/response schemas
 │       ├── services/
 │       │   ├── ingest/      # Per-feed ingest handlers + default feeds
-│       │   ├── cache.py     # Redis helpers
+│       │   ├── cache.py     # Response cache (Redis, or in-process)
 │       │   └── token.py     # Fernet token encryption
 │       └── core/
 │           ├── config.py    # Settings (pydantic-settings)
@@ -251,10 +293,9 @@ Treat them as historical leads and check freshness before acting.
 
 The scheduler checks enabled feeds on startup and at the global
 `INGEST_INTERVAL_HOURS` interval. Each feed is eligible after its own polling
-interval has elapsed since the last successful import or cached attempt. A tolerance
-of half the shorter interval keeps feeds aligned with the scheduler tick.
-Redis retains attempts until the next eligible time. Manual refresh bypasses
-this timing check.
+interval has elapsed since its last attempt (`feeds.last_attempt_at`) or successful
+import. A tolerance of half the shorter interval keeps feeds aligned with the
+scheduler tick. Manual refresh bypasses this timing check.
 
 ### ThreatFox and URLhaus
 
@@ -492,7 +533,6 @@ behaviour and do not establish detection coverage. The UI labels source record
 dates separately from actor sightings. Legacy actor first_seen and last_seen
 fields may still contain ATT&CK record timestamps.
 
-For an existing database, start the backend to create the evidence table or
-apply migration 0005 on an Alembic-managed instance. Run the MITRE ATT&CK
+For an existing database, start the backend: it applies any pending migrations. Run the MITRE ATT&CK
 Enterprise and CyberMonitor campaign feeds from Settings to populate the
 profiles. These imports require no model credentials.
