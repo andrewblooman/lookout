@@ -8,9 +8,12 @@ class Settings(BaseSettings):
     database_url: str
     # The SIEM app and MCP server connect as a read-only role. Falls back to DATABASE_URL in development.
     siem_database_url: str = ""
-    redis_url: str = "redis://redis:6379/0"
+    # Optional. Without it the API caches in process memory.
+    redis_url: str = ""
     cors_origins: str = "http://localhost:3000"
     ingest_interval_hours: int = 6
+    # Set false when collection runs separately (python -m app.ingest on a schedule).
+    run_scheduler: bool = True
     feed_secret_key: str = ""
 
     # Reads need a reader key unless this is set. Writes always need a key.
